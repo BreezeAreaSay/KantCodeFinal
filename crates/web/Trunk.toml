@@ -1,0 +1,5 @@
+# Сборка интерфейса: trunk build --release (из этой папки). Готовый сайт сервер раздаёт из dist/.
+[build]
+target = "index.html"
+dist = "dist"
+public_url = "/"

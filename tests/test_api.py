@@ -1,14 +1,7 @@
-"""Проверка сервера на загруженной базе: python -m pytest -q tests"""
-import pytest
-from fastapi.testclient import TestClient
+"""Проверка сервера на загруженной базе: python -m pytest -q tests
 
-from api.main import app
-
-
-@pytest.fixture(scope="module")
-def client():
-    with TestClient(app) as c:
-        yield c
+Клиент — общий на все файлы, из tests/conftest.py.
+"""
 
 
 def test_queue_sorted_and_explained(client):

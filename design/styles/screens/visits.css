@@ -1,0 +1,49 @@
+/* Экран «Выезды»: список в порядке объезда слева, карта справа. Цвета и размеры — из tokens.css. */
+.visits { display: grid; grid-template-columns: minmax(340px, 480px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.visits__date { width: auto; }
+
+/* Строка списка: номер тот же, что на метке карты; справа — номер предписания или ссылка на обращение.
+   Строка не ссылка целиком: в ней и дом, и обращение. */
+.visit { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 13px 20px; }
+.visit__title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
+.visit__addr { font-weight: 500; overflow-wrap: anywhere; }
+.visit__addr:hover { color: var(--accent); }
+.visit__ref { display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.visit__ref a { color: var(--accent); }
+.visit__ref a:hover { color: var(--accent-hover); }
+/* Пояснение переносится целыми частями; точка-разделитель остаётся в конце строки, а не открывает следующую. */
+.visit__meta { grid-column: 2 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; color: var(--text-3); font-size: 12.5px; }
+.visit__meta > :not(:last-child)::after { content: "·"; margin-left: 6px; }
+
+/* Карта остаётся на виду, пока прокручивается длинный список. */
+.visits__side { position: sticky; top: calc(var(--topbar) + 16px); display: grid; gap: 12px; min-width: 0; }
+/* z-index запирает слои карты внутри блока: иначе они перекрывают верхнюю строку. */
+.visits .map { position: relative; z-index: 0; height: clamp(340px, calc(100vh - var(--topbar) - 230px), 640px); }
+.visits__nomap { display: grid; align-items: center; }
+.visits__under { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px 16px; }
+.visits__notes { flex: 1; min-width: 240px; display: grid; gap: 2px; color: var(--text-3); font-size: 12.5px; }
+
+/* Метки и линия объезда. Leaflet задаёт меткам свой display и шрифт — возвращаем наши. */
+.map .pin { display: grid; font-family: var(--font); line-height: 1; white-space: nowrap; cursor: default; }
+.map .route-line { stroke: var(--accent); stroke-width: 3px; stroke-opacity: 0.9; fill: none; }
+
+/* Leaflet в нашем оформлении: кнопки масштаба и подпись об авторстве.
+   Его стили подключаются позже наших, поэтому селекторы здесь длиннее, чем у него. */
+.map .leaflet-container { font-family: var(--font); background: var(--surface-2); }
+.map .leaflet-container .leaflet-bar { border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: none; overflow: hidden; }
+.map .leaflet-container .leaflet-bar a { background: var(--surface); color: var(--text); border-bottom-color: var(--border); }
+.map .leaflet-container .leaflet-bar a:hover { background: var(--surface-2); }
+.map .leaflet-container .leaflet-bar a.leaflet-disabled { background: var(--surface); color: var(--text-3); }
+.map .leaflet-container .leaflet-control-attribution { background: color-mix(in srgb, var(--surface) 85%, transparent); color: var(--text-3); font-size: 11px; }
+.map .leaflet-container .leaflet-control-attribution a { color: var(--text-2); }
+
+/* Тёмная тема: светлые плитки OpenStreetMap слепят на тёмном экране, поэтому переворачиваем и приглушаем их.
+   У карты Яндекса тёмная схема своя. */
+:root:not([data-theme="light"]) .map .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.88) saturate(0.55); }
+
+/* На узком экране список и карта идут друг под другом. */
+@media (max-width: 920px) {
+  .visits { grid-template-columns: 1fr; }
+  .visits__side { position: static; }
+  .visits .map { height: 360px; }
+}

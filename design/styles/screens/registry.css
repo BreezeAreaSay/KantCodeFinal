@@ -1,0 +1,86 @@
+/* Дома и управляющие компании: только то, чего нет в app.css. Все классы начинаются с reg-, цвета и размеры — из tokens.css. */
+
+/* ---------- поле поиска списка ---------- */
+.reg-find { max-width: 560px; margin-bottom: 20px; }
+.reg-find__field { position: relative; display: block; }
+.reg-find__field > .icon { position: absolute; left: 13px; top: 12px; color: var(--text-3); pointer-events: none; }
+.reg-find__field > .input { height: 40px; padding-left: 38px; font-size: 14px; }
+.reg-find__hint { margin-top: 6px; color: var(--text-3); font-size: 12.5px; }
+
+/* ---------- таблица в карточке ---------- */
+.reg-table { margin-top: 8px; overflow-x: auto; border-radius: 0 0 var(--radius) var(--radius); }
+.reg-sub { margin-top: 2px; color: var(--text-3); font-size: 12.5px; }
+.reg-table b { font-weight: 600; }
+
+/* строка целиком ведёт в карточку: ссылка первого столбца растянута на всю строку */
+.reg-table--go tbody tr { position: relative; }
+.reg-go { font-weight: 500; }
+.reg-go::after { content: ""; position: absolute; inset: 0; }
+.reg-go:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--text-3); }
+.reg-go:focus-visible { outline: none; }
+.reg-go:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
+/* вторая ссылка в строке (компания дома) остаётся поверх растянутой */
+.reg-link { position: relative; z-index: 1; color: var(--text-2); }
+.reg-link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--text-3); }
+
+/* плотная таблица в боковой колонке: строки не кликаются */
+.reg-table--tight { font-size: 12.5px; }
+.reg-table--tight th, .reg-table--tight td { padding: 8px; vertical-align: top; }
+.reg-table--tight th:first-child, .reg-table--tight td:first-child { padding-left: 16px; }
+.reg-table--tight th:last-child, .reg-table--tight td:last-child { padding-right: 16px; }
+.reg-table--tight tr:last-child td { padding-bottom: 14px; }
+.reg-table--tight tbody tr:hover { background: none; }
+.reg-table--tight .reg-link { color: var(--text); }
+
+/* рейтинг: число и плашка уровня */
+.reg-rating { display: inline-flex; align-items: center; gap: 8px; }
+.reg-rating b { min-width: 2ch; text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; }
+
+/* ---------- карточка дома и компании ---------- */
+.reg-cols { align-items: start; }
+.reg-kpi5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.reg-aka .more { margin: 0 0 0 8px; vertical-align: baseline; }
+.reg-rows { margin-top: 12px; border-radius: 0 0 var(--radius) var(--radius); overflow: hidden; }
+.reg-chart-note { margin-top: 10px; color: var(--text-3); font-size: 12.5px; }
+
+/* боковая колонка: тот же язык, что у блока «Дом» в карточке обращения (.side) */
+.reg-side-head { display: flex; align-items: baseline; gap: 10px; padding: 14px 16px 0; }
+.reg-lead { font-size: 14px; font-weight: 600; }
+.reg-text { margin-top: 6px; color: var(--text-2); font-size: 12.5px; }
+.reg-note { margin-top: 10px; color: var(--text-3); font-size: 12.5px; }
+h3 + .reg-text { margin-top: 0; }
+.reg-kv { margin-top: 0; }
+.reg-ext { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); }
+.reg-ext:hover { color: var(--accent-hover); }
+.reg-score { display: flex; align-items: center; gap: 10px; }
+.reg-score__value { font-size: 28px; line-height: 32px; font-weight: 600; letter-spacing: -0.02em; }
+.reg-score__of { color: var(--text-3); font-size: 14px; margin-right: 2px; }
+.reg-facts { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: baseline; font-size: 12.5px; }
+.reg-facts dt { color: var(--text-2); }
+.reg-facts dd { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text); }
+
+/* действующие предписания дома */
+.reg-duties { display: grid; gap: 14px; font-size: 12.5px; }
+.reg-duties li + li { padding-top: 14px; border-top: 1px solid var(--border); }
+.reg-duties__what { font-size: 13px; font-weight: 500; }
+.reg-duties__meta { margin-top: 3px; color: var(--text-3); }
+.reg-duties__state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 8px; color: var(--text-3); }
+
+/* ---------- лента дома ---------- */
+.reg-tabs { margin-top: 6px; padding: 0 8px; }
+.reg-feed > li { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 16px; padding: 14px 20px; }
+.reg-feed > li + li { border-top: 1px solid var(--border); }
+.reg-feed__when { display: grid; gap: 4px; align-content: start; color: var(--text-3); font-size: 12.5px; font-variant-numeric: tabular-nums; padding-top: 1px; }
+.reg-feed__when .kind { color: var(--text-3); gap: 6px; }
+.reg-feed__title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-weight: 500; }
+.reg-feed__link { color: var(--accent); }
+.reg-feed__link:hover { color: var(--accent-hover); }
+.reg-feed__text { margin-top: 4px; color: var(--text-2); overflow-wrap: anywhere; }
+.reg-feed__answer {
+  margin-top: 6px; color: var(--text-3); font-size: 12.5px; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+
+@media (max-width: 1180px) {
+  .reg-kpi5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

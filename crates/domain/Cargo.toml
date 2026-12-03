@@ -1,0 +1,17 @@
+[package]
+name = "inspector-domain"
+description = "Правила помощника инспектора без базы и сети: адреса, тип проблемы, приоритет, письма, обезличивание, маршрут"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["std", "serde"] }
+regex = "1.13"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[dev-dependencies]
+# RawValue: «золотые» ответы Python сравниваются со своим JSON байт в байт, вместе с порядком ключей
+serde_json = { version = "1.0.154", features = ["raw_value"] }

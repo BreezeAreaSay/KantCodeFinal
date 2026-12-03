@@ -48,6 +48,8 @@ create table if not exists appeals (
 create index if not exists appeals_house on appeals (house_id, received desc);
 create index if not exists appeals_open on appeals (assignee) where is_open;
 create index if not exists appeals_applicant on appeals (house_id, applicant);
+-- по дню поступления: поиск дублей при загрузке файла и поступления по дням
+create index if not exists appeals_received on appeals (received);
 
 -- Рассчитанное состояние открытых обращений. Пересчитывается при событии и раз в сутки.
 create table if not exists appeal_state (

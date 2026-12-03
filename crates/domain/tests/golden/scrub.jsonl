@@ -1,0 +1,92 @@
+{"in":"Я, Петрова Анна Сергеевна, ул. Садовая, 7, кв. 12. Нет отопления. Телефон +7 (900) 111-22-33, почта anna@example.ru, паспорт 2700 123456","out":{"text":"Я, ул. Садовая, 7. Нет отопления. Телефон, почта, паспорт","found":{"телефон":1,"почта":1,"документ":1,"фио":1},"apartment":"12"}}
+{"in":"Звоните 8 900 111 22 33 после шести","out":{"text":"Звоните после шести","found":{"телефон":1},"apartment":null}}
+{"in":"мой номер 89001112233","out":{"text":"мой номер","found":{"телефон":1},"apartment":null}}
+{"in":"тел. 8(4012)12-34-56","out":{"text":"тел. 8(4012)","found":{"телефон":1},"apartment":null}}
+{"in":"тел. 55-66-77","out":{"text":"тел.","found":{"телефон":1},"apartment":null}}
+{"in":"т. 555-66-77","out":{"text":"т.","found":{"телефон":1},"apartment":null}}
+{"in":"+79001112233","out":{"text":"","found":{"телефон":1},"apartment":null}}
+{"in":"+7-900-111-22-33","out":{"text":"","found":{"телефон":1},"apartment":null}}
+{"in":"+7 900 1112233.","out":{"text":".","found":{"телефон":1},"apartment":null}}
+{"in":"8-900-111-22-33,","out":{"text":",","found":{"телефон":1},"apartment":null}}
+{"in":"номер 8 (900) 111 22 33 и ещё 8 900 222 33 44","out":{"text":"номер и ещё","found":{"телефон":2},"apartment":null}}
+{"in":"дом 10-12-14 по улице","out":{"text":"дом по улице","found":{"телефон":1},"apartment":null}}
+{"in":"код 123-45-67","out":{"text":"код","found":{"телефон":1},"apartment":null}}
+{"in":"в 2023 году 12 05 23 числа","out":{"text":"в 2023 году числа","found":{"телефон":1},"apartment":null}}
+{"in":"почта ivan.petrov@mail.example","out":{"text":"почта","found":{"почта":1},"apartment":null}}
+{"in":"пишите на Ivan_Petrov+dom@pochta.example.org.","out":{"text":"пишите на","found":{"почта":1},"apartment":null}}
+{"in":"e-mail: дом@почта.рф","out":{"text":"e-mail:","found":{"почта":1},"apartment":null}}
+{"in":"@собака","out":{"text":"@собака","found":{},"apartment":null}}
+{"in":"a@b","out":{"text":"a@b","found":{},"apartment":null}}
+{"in":"a@b.c","out":{"text":"","found":{"почта":1},"apartment":null}}
+{"in":"паспорт 2700 123456","out":{"text":"паспорт","found":{"документ":1},"apartment":null}}
+{"in":"паспорт 2700123456","out":{"text":"паспорт","found":{"документ":1},"apartment":null}}
+{"in":"серия 27 00 номер 123456","out":{"text":"серия 27 00 номер 123456","found":{},"apartment":null}}
+{"in":"СНИЛС 123-456-789 01","out":{"text":"СНИЛС","found":{"документ":1},"apartment":null}}
+{"in":"снилс 123-456-78901","out":{"text":"снилс","found":{"документ":1},"apartment":null}}
+{"in":"лицевой счёт № 123456","out":{"text":"","found":{"документ":1},"apartment":null}}
+{"in":"лицевого счета 5551234","out":{"text":"","found":{"документ":1},"apartment":null}}
+{"in":"ЛИЦЕВОЙ СЧЁТ 42","out":{"text":"","found":{"документ":1},"apartment":null}}
+{"in":"л/с 77712","out":{"text":"","found":{"документ":1},"apartment":null}}
+{"in":"Л/С №123","out":{"text":"","found":{"документ":1},"apartment":null}}
+{"in":"по лицевому счету №  9","out":{"text":"по","found":{"документ":1},"apartment":null}}
+{"in":"Петрова Анна Сергеевна","out":{"text":"","found":{"фио":1},"apartment":null}}
+{"in":"Иванов Иван Иванович и Сидорова Мария Петровна","out":{"text":"и","found":{"фио":2},"apartment":null}}
+{"in":"Салтыков-Щедрин Михаил Евграфович","out":{"text":"","found":{"фио":1},"apartment":null}}
+{"in":"Ильин Илья Ильич","out":{"text":"","found":{"фио":1},"apartment":null}}
+{"in":"Алиев Вагиф Рашидоглы","out":{"text":"","found":{"фио":1},"apartment":null}}
+{"in":"Кузьмина Анна Никитична","out":{"text":"","found":{"фио":1},"apartment":null}}
+{"in":"улица Генерала Ивана Черняховского","out":{"text":"улица Генерала Ивана Черняховского","found":{},"apartment":null}}
+{"in":"Управляющая Компания Балтийская","out":{"text":"Управляющая Компания Балтийская","found":{},"apartment":null}}
+{"in":"Иванов И.И.","out":{"text":"","found":{"фио":1},"apartment":null}}
+{"in":"И.И. Иванов","out":{"text":"","found":{"фио":1},"apartment":null}}
+{"in":"Иванов И. И.","out":{"text":"","found":{"фио":1},"apartment":null}}
+{"in":"И. И. Иванов","out":{"text":"","found":{"фио":1},"apartment":null}}
+{"in":"директор Сидоров П.П. обещал","out":{"text":"директор обещал","found":{"фио":1},"apartment":null}}
+{"in":"А.С. Пушкин и М.Ю. Лермонтов","out":{"text":"и","found":{"фио":2},"apartment":null}}
+{"in":"данные [скрыто] и ещё [скрыто]","out":{"text":"данные и ещё","found":{"маркер":2},"apartment":null}}
+{"in":"[Скрыто]","out":{"text":"[Скрыто]","found":{},"apartment":null}}
+{"in":"кв. 12","out":{"text":"","found":{},"apartment":"12"}}
+{"in":"кв 5","out":{"text":"","found":{},"apartment":"5"}}
+{"in":"квартира 7","out":{"text":"","found":{},"apartment":"7"}}
+{"in":"квартиры № 15","out":{"text":"","found":{},"apartment":"15"}}
+{"in":"кв.12а","out":{"text":"","found":{},"apartment":"12а"}}
+{"in":"КВ. 3","out":{"text":"","found":{},"apartment":"3"}}
+{"in":"в квартире 45 холодно","out":{"text":"в холодно","found":{},"apartment":"45"}}
+{"in":"кв. №7","out":{"text":"","found":{},"apartment":"7"}}
+{"in":"квартиру 3 и квартиру 5","out":{"text":"и","found":{},"apartment":"3"}}
+{"in":"кв.","out":{"text":"кв.","found":{},"apartment":null}}
+{"in":"квартал 5","out":{"text":"квартал 5","found":{},"apartment":null}}
+{"in":"кв-л 7","out":{"text":"кв-л 7","found":{},"apartment":null}}
+{"in":"Я , Иванов И.И. , живу в кв. 5 , дом 3 .","out":{"text":"Я, живу в, дом 3.","found":{"фио":1},"apartment":"5"}}
+{"in":"текст ,, текст","out":{"text":"текст, текст","found":{},"apartment":null}}
+{"in":"слово , . слово","out":{"text":"слово. слово","found":{},"apartment":null}}
+{"in":"раз,  два ,три","out":{"text":"раз, два,три","found":{},"apartment":null}}
+{"in":", ,","out":{"text":",","found":{},"apartment":null}}
+{"in":"а ,\n. б","out":{"text":"а. б","found":{},"apartment":null}}
+{"in":"много     пробелов\t\tи табов","out":{"text":"много пробелов и табов","found":{},"apartment":null}}
+{"in":"  пробелы по краям  ","out":{"text":"пробелы по краям","found":{},"apartment":null}}
+{"in":"строка\nвторая строка\n\nтретья","out":{"text":"строка\nвторая строка\n\nтретья","found":{},"apartment":null}}
+{"in":"","out":{"text":"","found":{},"apartment":null}}
+{"in":null,"out":{"text":"","found":{},"apartment":null}}
+{"in":"   ","out":{"text":"","found":{},"apartment":null}}
+{"in":"\n","out":{"text":"","found":{},"apartment":null}}
+{"in":"Иванов Иван Иванович, тел. 8 900 111 22 33, кв. 5, почта a.b@c.example, л/с 12345, паспорт 2700 123456, [скрыто].","out":{"text":", тел., почта, паспорт.","found":{"телефон":1,"почта":1,"документ":2,"фио":1,"маркер":1},"apartment":"5"}}
+{"in":"Добрый день! В доме 5 по ул. Лесной не работает лифт.","out":{"text":"Добрый день! В доме 5 по ул. Лесной не работает лифт.","found":{},"apartment":null}}
+{"in":"Прошу принять меры. С уважением, жильцы дома.","out":{"text":"Прошу принять меры. С уважением, жильцы дома.","found":{},"apartment":null}}
+{"in":"счёт 40817810000000000001","out":{"text":"счёт 40817810000000000001","found":{},"apartment":null}}
+{"in":"ИНН 390600000000","out":{"text":"ИНН 390600000000","found":{},"apartment":null}}
+{"in":"вопрос № 123456 от 01.02.2026","out":{"text":"вопрос № 123456 от 01.02.2026","found":{},"apartment":null}}
+{"in":"2026-11-17 12:30","out":{"text":"2026-:30","found":{"телефон":1},"apartment":null}}
+{"in":"Анна Сергеевна Петрова","out":{"text":"Анна Сергеевна Петрова","found":{},"apartment":null}}
+{"in":"Петрова А. С., кв 12","out":{"text":",","found":{"фио":1},"apartment":"12"}}
+{"in":"ПЕТРОВА АННА СЕРГЕЕВНА","out":{"text":"ПЕТРОВА АННА СЕРГЕЕВНА","found":{},"apartment":null}}
+{"in":"петрова анна сергеевна","out":{"text":"петрова анна сергеевна","found":{},"apartment":null}}
+{"in":"Ёлкин Пётр Семёнович","out":{"text":"","found":{"фио":1},"apartment":null}}
+{"in":"Римская-Корсакова Ольга Юрьевна","out":{"text":"","found":{"фио":1},"apartment":null}}
+{"in":"тел.:+7(900)111-22-33;почта:x@y.example","out":{"text":"тел.:;почта:","found":{"телефон":1,"почта":1},"apartment":null}}
+{"in":"8 800 555 35 35","out":{"text":"","found":{"телефон":1},"apartment":null}}
+{"in":"88005553535","out":{"text":"","found":{"телефон":1},"apartment":null}}
+{"in":"8 4012 99 88 77","out":{"text":"8 4012","found":{"телефон":1},"apartment":null}}
+{"in":"112","out":{"text":"112","found":{},"apartment":null}}
+{"in":"8 марта","out":{"text":"8 марта","found":{},"apartment":null}}
+{"in":"д. 8 900 м от остановки","out":{"text":"д. 8 900 м от остановки","found":{},"apartment":null}}

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Нагрузка · макет</title>
+  <link rel="stylesheet" href="styles/tokens.css">
+  <link rel="stylesheet" href="styles/app.css">
+  <style>
+    .load { display: grid; grid-template-columns: 150px minmax(0, 1fr) 56px 76px 76px 76px; gap: 0 20px; align-items: center; }
+    .load > * { padding: 11px 0; border-bottom: 1px solid var(--border); }
+    .load__h { color: var(--text-3); font-size: 12.5px; padding: 0 0 10px; }
+    .load .r { text-align: right; font-variant-numeric: tabular-nums; }
+    .load .meter__track { margin-top: 0; }
+    .load b { font-weight: 500; }
+    .you { margin-left: 8px; }
+  </style>
+</head>
+<body data-active="load" data-crumbs="Нагрузка">
+<div class="app">
+  <aside class="rail" id="rail"></aside>
+  <div class="main">
+    <header class="topbar" id="topbar"></header>
+    <main class="page">
+      <div class="page__head">
+        <div>
+          <h1 class="page__title">Нагрузка</h1>
+          <p class="page__sub">Кто сколько ведёт и что можно передать, чтобы сроки не горели</p>
+        </div>
+      </div>
+
+      <section class="grid grid--kpi">
+        <div class="card stat"><div class="stat__label">В работе у отдела</div><div class="stat__row"><span class="stat__value">468</span></div><div class="stat__sub">20 специалистов</div></div>
+        <div class="card stat"><div class="stat__label">В среднем на специалиста</div><div class="stat__row"><span class="stat__value">23</span></div><div class="stat__sub">от 14 до 38</div></div>
+        <div class="card stat"><div class="stat__label"><span class="dot dot--serious"></span>Перегружены</div><div class="stat__row"><span class="stat__value">5</span></div><div class="stat__sub">больше 30 обращений в работе</div></div>
+        <div class="card stat"><div class="stat__label"><span class="dot dot--warning"></span>Ответить за 5 дней</div><div class="stat__row"><span class="stat__value">103</span></div><div class="stat__sub">13 из них — у Инспектора 16</div></div>
+      </section>
+
+      <!-- предложение помощника: решение остаётся за человеком -->
+      <section class="card offer" style="margin-top:16px">
+        <div class="offer__icon"><svg class="icon icon--l"><use href="#i-shuffle"/></svg></div>
+        <div>
+          <div class="offer__title">Можно передать 31 обращение от пяти перегруженных специалистов</div>
+          <div class="offer__text">Только работа с документами: обращения с назначенной проверкой остаются у тех, кто их ведёт. После передачи у каждого будет от 20 до 27.</div>
+        </div>
+        <span class="spacer"></span>
+        <button class="btn">Показать список</button>
+        <button class="btn btn--primary">Передать</button>
+      </section>
+
+      <section class="card" style="margin-top:16px">
+        <div class="card__head"><h2 class="card__title">Специалисты</h2><span class="card__note">черта на полосе — среднее по отделу</span></div>
+        <div class="card__body">
+          <div class="load" id="load">
+            <div class="load__h">Специалист</div><div class="load__h">В работе</div><div class="load__h r"></div>
+            <div class="load__h r">Срочные</div><div class="load__h r">До 5 дней</div><div class="load__h r">Выезды, 7 дн.</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<script src="icons.js"></script>
+<script src="shell.js"></script>
+<script>
+  // [номер, в работе, срочные, срок до 5 дней, выезды за 7 дней] — из текущей базы прототипа
+  const rows = [[16,38,8,13,1],[4,33,8,7,0],[3,32,5,3,2],[18,32,8,4,1],[13,31,8,9,2],[17,25,6,5,0],[5,24,9,4,0],[9,24,6,6,2],[15,22,6,6,0],[1,21,8,7,6],
+                [10,21,6,6,0],[19,21,7,5,1],[20,21,5,2,0],[6,20,1,5,0],[7,20,3,1,2],[8,18,8,5,3],[11,18,2,5,1],[2,17,5,3,0],[12,16,5,2,1],[14,14,4,5,1]];
+  const max = 40, avg = 23.4, root = document.getElementById("load");
+  for (const [id, open, urgent, soon, visits] of rows) {
+    const over = open > 30;
+    root.insertAdjacentHTML("beforeend",
+      `<div><b>Инспектор ${id}</b>${id === 1 ? '<span class="chip chip--outline you">вы</span>' : ""}</div>
+       <div class="${over ? "meter--serious" : ""}"><div class="meter__track"><div class="meter__fill" style="width:${(open / max) * 100}%"></div><div class="meter__tick" style="left:${(avg / max) * 100}%"></div></div></div>
+       <div class="r"><b>${open}</b></div><div class="r secondary">${urgent}</div><div class="r secondary">${soon}</div><div class="r ${visits ? "secondary" : "muted"}">${visits || "—"}</div>`);
+  }
+</script>
+</body>
+</html>
