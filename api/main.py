@@ -387,34 +387,37 @@ def get_company(inn: str):
 
 
 @app.get("/api/deadlines", summary="Все сроки одним списком: ответы, проверки, предписания")
-def deadlines(days: int = 14, assignee: Optional[int] = None):
+def deadlines(days: int = 14, assignee: Optional[int] = None, limit: int = Query(1000, le=5000)):
     with pool.connection() as conn:
         today = today_of(conn)
         until = today + timedelta(days=days)
         items = []
         flt, p = ("and a.assignee = %s", [assignee]) if assignee else ("", [])
-        for r in conn.execute(f"""select a.id, a.address, a.received, s.uk_due, s.knm_date, s.citizen_status
+        for r in conn.execute(f"""select a.id, a.address, a.received, a.assignee, a.problem_code, a.subsubject, s.uk_due, s.knm_date, s.citizen_status
                                   from appeal_state s join appeals a on a.id = s.appeal_id where a.is_open {flt}""", p):
             reply = r["received"] + timedelta(days=types.cfg["reply_days"])
+            base = {"appeal_id": r["id"], "address": r["address"], "assignee": r["assignee"], "title": problem_label(r["problem_code"], r["subsubject"])}
             if r["citizen_status"] != "итоговый ответ" and reply <= until:
-                items.append({"date": reply, "kind": "ответ заявителю", "appeal_id": r["id"], "address": r["address"]})
+                items.append({"date": reply, "kind": "ответ заявителю", **base})
             if r["uk_due"] and r["uk_due"] <= until:
-                items.append({"date": r["uk_due"], "kind": "ответ УК", "appeal_id": r["id"], "address": r["address"]})
+                items.append({"date": r["uk_due"], "kind": "ответ УК", **base})
             if r["knm_date"] and r["knm_date"] <= until:
-                items.append({"date": r["knm_date"], "kind": "контрольное мероприятие", "appeal_id": r["id"], "address": r["address"]})
+                items.append({"date": r["knm_date"], "kind": "контрольное мероприятие", **base})
         flt, p = ("and p.inspector = %s", [assignee]) if assignee else ("", [])
-        for r in conn.execute(f"""select p.id, p.deadline_date, p.check_date, p.status, p.violation_type, p.is_demo, h.id as house_id, h.address
+        for r in conn.execute(f"""select p.id, p.deadline_date, p.check_date, p.status, p.violation_type, p.inspector, p.is_demo, h.id as house_id, h.address
                                   from prescriptions p left join houses h on h.id = p.house_id
                                   where p.status in ('действует', 'срок истёк, проверка не проведена') {flt}""", p):
+            base = {"prescription_id": r["id"], "house_id": r["house_id"], "address": r["address"], "assignee": r["inspector"],
+                    "title": r["violation_type"], "demo": r["is_demo"]}
             if r["status"] == "действует" and r["deadline_date"] <= until:
-                items.append({"date": r["deadline_date"], "kind": "срок предписания", "prescription_id": r["id"], "house_id": r["house_id"], "address": r["address"], "demo": r["is_demo"]})
+                items.append({"date": r["deadline_date"], "kind": "срок предписания", **base})
             if r["check_date"] and r["check_date"] <= until:
-                items.append({"date": r["check_date"], "kind": "проверка предписания", "prescription_id": r["id"], "house_id": r["house_id"], "address": r["address"], "demo": r["is_demo"]})
+                items.append({"date": r["check_date"], "kind": "проверка предписания", **base})
         for it in items:
             it["overdue"] = it["date"] < today
             it["days"] = (it["date"] - today).days
         items.sort(key=lambda x: x["date"])
-        return {"today": today, "until": until, "total": len(items), "overdue": sum(i["overdue"] for i in items), "items": items[:300]}
+        return {"today": today, "until": until, "total": len(items), "overdue": sum(i["overdue"] for i in items), "items": items[:limit]}
 
 
 @app.get("/api/visits", summary="Выезды на день и порядок объезда")
@@ -454,6 +457,9 @@ def load():
                                from inspectors i left join appeals a on a.assignee = i.id and a.is_open
                                left join appeal_state s on s.appeal_id = a.id group by i.id, i.name order by i.id""").fetchall()
         v = {r["inspector"]: r["n"] for r in conn.execute("select inspector, count(*) n from prescriptions where check_date between %s and %s::date + 7 and status in ('действует', 'срок истёк, проверка не проведена') group by 1", [today, today])}
+        for r in conn.execute("""select a.assignee, count(*) n from appeal_state s join appeals a on a.id = s.appeal_id
+                                 where a.is_open and s.knm_date between %s and %s::date + 7 group by 1""", [today, today]):
+            v[r["assignee"]] = v.get(r["assignee"], 0) + r["n"]
         for r in rows:
             r["visits_7d"] = v.get(r["id"], 0)
         avg = sum(r["open"] for r in rows) / max(1, len(rows))

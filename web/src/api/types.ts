@@ -237,6 +237,10 @@ export interface DeadlineItem {
   prescription_id?: string;
   house_id?: number | null;
   address: string | null;
+  /** кто ведёт: номер инспектора */
+  assignee?: number | null;
+  /** тип проблемы у обращения или вид нарушения у предписания */
+  title?: string | null;
   demo?: boolean;
   overdue: boolean;
   days: number;

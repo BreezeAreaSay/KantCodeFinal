@@ -1,0 +1,33 @@
+/* Экран «Нагрузка». Цвета, отступы и размеры шрифта — из tokens.css. */
+.load__lead { color: var(--text-secondary); }
+.load__lead strong { color: var(--text); font-weight: 650; }
+
+/* Таблица специалистов. Селекторы через «>»: внутри раскрытой строки лежит вторая таблица, её они задевать не должны. */
+.load__row > td { vertical-align: middle; }
+/* Текущий инспектор: полоса слева, жирное имя и пометка «вы». */
+.load__row--me > td:first-child { position: relative; }
+.load__row--me > td:first-child::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--accent); }
+.load__row--open > td { background: var(--surface-muted); }
+.load__table > tbody > tr:last-child > td { border-bottom: 0; }
+
+.load__name { display: inline-flex; align-items: center; gap: var(--gap-1); border: 0; padding: 0; background: none; cursor: pointer; font-weight: 550; text-align: left; white-space: nowrap; }
+.load__row--me .load__name { font-weight: 700; }
+.load__caret { width: 1em; color: var(--text-muted); }
+
+/* Число «в работе» и полоска относительно самого загруженного специалиста. */
+.load__open { display: flex; align-items: center; gap: var(--gap-3); min-width: 200px; }
+.load__open-value { min-width: 3ch; text-align: right; }
+.load__bar { flex: 1; height: var(--gap-2); border-radius: var(--radius-small); background: var(--accent-soft); overflow: hidden; }
+.load__bar-fill { height: 100%; border-radius: var(--radius-small); background: var(--accent); }
+
+/* Раскрытая строка: обращения специалиста. */
+.load__detail > td { padding: var(--gap-4); background: var(--surface-muted); }
+.load__count { font-size: var(--text-s); color: var(--text-secondary); }
+.load__done { font-size: var(--text-s); font-weight: 600; color: var(--good); }
+.load__list td { vertical-align: middle; }
+.load__list tbody tr:last-child td { border-bottom: 0; }
+.load__address { font-size: var(--text-s); color: var(--text-secondary); }
+.load__fixed { display: block; max-width: 320px; font-size: var(--text-s); color: var(--text-secondary); }
+.load__transfer { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-2); }
+.load__transfer .select { width: 210px; }
+.load__error { flex-basis: 100%; font-size: var(--text-s); color: var(--critical); }

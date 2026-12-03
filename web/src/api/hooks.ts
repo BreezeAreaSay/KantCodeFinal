@@ -40,7 +40,11 @@ export const useCompany = (inn: string | null | undefined) =>
   useQuery({ queryKey: ["company", inn], queryFn: () => apiGet<CompanyDetail>(`/api/companies/${inn}`), enabled: !!inn });
 
 export const useDeadlines = (days = 14, assignee?: number) =>
-  useQuery({ queryKey: ["deadlines", days, assignee], queryFn: () => apiGet<DeadlinesResponse>("/api/deadlines", { days, assignee }) });
+  useQuery({
+    queryKey: ["deadlines", days, assignee],
+    queryFn: () => apiGet<DeadlinesResponse>("/api/deadlines", { days, assignee }),
+    placeholderData: keepPreviousData,
+  });
 
 export const useVisits = (params: { day?: string; inspector?: number; start_lat?: number; start_lon?: number } = {}) =>
   useQuery({ queryKey: ["visits", params], queryFn: () => apiGet<VisitsResponse>("/api/visits", { ...params }) });

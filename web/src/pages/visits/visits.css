@@ -1,0 +1,52 @@
+/* Экран «Выезды». Цвета, отступы и размеры шрифта — из tokens.css. */
+.visits { --visits-pin: 26px; --visits-map-height: clamp(320px, calc(100vh - 240px), 600px); }
+
+input.visits__date { width: auto; }
+
+.visits__layout { display: grid; grid-template-columns: minmax(340px, 420px) minmax(0, 1fr); gap: var(--gap-4); align-items: start; }
+.visits__side { display: grid; gap: var(--gap-3); min-width: 0; }
+.visits__summary { color: var(--text-secondary); }
+.visits__summary strong { color: var(--text); font-weight: 650; }
+.visits__note { font-size: var(--text-s); color: var(--text-secondary); }
+
+/* Список в порядке объезда. Номер в кружке — тот же, что на метке карты. */
+.visits__list { margin: 0; padding: 0; list-style: none; }
+.visits__list li + li { border-top: 1px solid var(--border); }
+.visits__row { display: grid; grid-template-columns: var(--visits-pin) minmax(0, 1fr); gap: var(--gap-3); padding: var(--gap-3) var(--gap-4); }
+.visits__body { display: grid; gap: var(--gap-1); min-width: 0; }
+.visits__line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--gap-1) var(--gap-2); }
+.visits__address { font-weight: 600; overflow-wrap: anywhere; }
+.visits__refs { font-size: var(--text-s); color: var(--text-muted); }
+
+.visits__num, .visits__map .visits__pin {
+  display: flex; align-items: center; justify-content: center;
+  width: var(--visits-pin); height: var(--visits-pin); border-radius: 50%;
+  background: var(--accent); color: var(--surface);
+  font-family: var(--font); font-size: var(--text-s); font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1;
+}
+/* Адрес без координат: на карте его нет, поэтому кружок пустой; рядом стоит подпись «нет координат». */
+.visits__num--off { background: transparent; color: var(--text-muted); border: 1px dashed var(--border-strong); }
+
+/* Карта остаётся на виду, пока прокручивается длинный список. */
+.visits__mapbox { position: sticky; top: calc(var(--header-height) + var(--gap-4)); display: grid; gap: var(--gap-3); min-width: 0; }
+/* z-index: 0 запирает слои карты внутри блока, иначе они перекрывают шапку сайта. */
+.visits__map { position: relative; z-index: 0; height: var(--visits-map-height); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--surface-muted); }
+.visits__map--off { display: grid; align-items: center; }
+
+/* Метка на карте: блок ставится левым верхним углом в точку, отрицательный отступ сдвигает его центром. */
+.visits__map .visits__pin { box-sizing: content-box; margin: calc(var(--visits-pin) / -2 - 2px) 0 0 calc(var(--visits-pin) / -2 - 2px); border: 2px solid var(--surface); cursor: default; }
+/* Старт отличается не только цветом: метка прямоугольная и подписана словом. */
+.visits__map .visits__pin--start { width: calc(var(--visits-pin) * 2); margin-left: calc(var(--visits-pin) * -1 - 2px); border-radius: var(--radius-small); background: var(--text); font-size: var(--text-xs); }
+.visits__route { stroke: var(--accent); stroke-width: 3px; stroke-opacity: 0.85; fill: none; }
+
+.visits__under { display: flex; align-items: flex-start; gap: var(--gap-3) var(--gap-4); flex-wrap: wrap; }
+a.visits__open { color: var(--text); }
+a.visits__open:hover { text-decoration: none; }
+.visits__notes { flex: 1; min-width: 240px; display: grid; gap: var(--gap-1); font-size: var(--text-s); color: var(--text-secondary); }
+
+/* На узком экране список и карта идут друг под другом. */
+@media (max-width: 900px) {
+  .visits { --visits-map-height: 360px; }
+  .visits__layout { grid-template-columns: 1fr; }
+  .visits__mapbox { position: static; }
+}
