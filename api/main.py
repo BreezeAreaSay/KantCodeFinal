@@ -4,17 +4,23 @@
 Описание запросов с примерами — docs/api.md, интерактивная версия — /docs.
 """
 import json
+import os
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel
 
-from core import db
+from core import db, settings
+
+settings.load_env()
+
 from core.address import norm_house, norm_street, split_appeal_address
 from core.anonymize import scrub
 from core.letters import CITIZEN_KINDS, add_workdays, citizen_answer, info_letter, uk_request
@@ -60,7 +66,7 @@ def short(text, n=220):
 def queue_row(r):
     return {
         "id": r["id"], "received": r["received"], "source": r["source"], "address": r["address"], "house_id": r["house_id"],
-        "territory": r["territory"], "topic": r["subsubject"],
+        "territory": r["territory"], "topic": r["subsubject"], "text": short(r["description"], 180),
         "problem": {"code": r["problem_code"], "label": problem_label(r["problem_code"], r["subsubject"])},
         "score": r["score"], "severity": r["severity"], "severity_label": types.severity_labels[r["severity"]],
         "days_left": r["days_left"], "reply_due": r["received"] + timedelta(days=types.cfg["reply_days"]),
@@ -72,7 +78,7 @@ def queue_row(r):
 
 QUEUE_SQL = """
 select a.id, a.received, a.source, a.subsubject, a.address, a.house_id, a.assignee, a.problem_code,
-       h.territory, h.uk_inn, c.name as uk_name,
+       left(a.description, 400) as description, h.territory, h.uk_inn, c.name as uk_name,
        s.score, s.severity, s.days_left, s.reasons, s.uk_status, s.citizen_status, s.uk_due, s.knm_date
 from appeal_state s
 join appeals a on a.id = s.appeal_id
@@ -96,7 +102,9 @@ def meta():
     return {"today": today, "counts": c, "inspectors": inspectors, "severity_labels": types.severity_labels,
             "problem_types": [{"code": t["code"], "label": t["label"], "severity": t["severity"], "norm_days": t.get("norm_days"),
                                "norm_verified": bool(t.get("norm_verified"))} for t in types.types],
-            "event_types": EVENT_TYPES, "citizen_answer_kinds": CITIZEN_KINDS}
+            "event_types": EVENT_TYPES, "citizen_answer_kinds": CITIZEN_KINDS,
+            "map": {"yandex_key": settings.get("YANDEX_MAPS_JS_KEY") or None,
+                    "start": {"lat": settings.get_float("START_LAT"), "lon": settings.get_float("START_LON")}}}
 
 
 @app.get("/api/queue", summary="Очередь открытых обращений по приоритету")
@@ -321,6 +329,19 @@ def add_event(appeal_id: int, body: NewEvent):
         return appeal_detail(conn, appeal_id)
 
 
+@app.get("/api/houses", summary="Поиск дома по адресу")
+def find_houses(search: str = "", limit: int = Query(15, le=50)):
+    words = [w for w in search.replace(",", " ").split() if w]
+    if not words:
+        return []
+    cond = " and ".join(["h.address ilike %s"] * len(words))
+    with pool.connection() as conn:
+        return conn.execute(f"""select h.id, h.address, h.territory, h.municipality, c.name as uk_name
+                                from houses h left join companies c on c.inn = h.uk_inn where {cond}
+                                order by (h.municipality = '27701000') desc, length(h.address), h.address limit %s""",
+                            [f"%{w}%" for w in words] + [limit]).fetchall()
+
+
 @app.get("/api/houses/{house_id}", summary="Карточка дома")
 def get_house(house_id: int):
     with pool.connection() as conn:
@@ -399,6 +420,8 @@ def deadlines(days: int = 14, assignee: Optional[int] = None):
 def visits(day: Optional[date] = None, inspector: Optional[int] = None, start_lat: Optional[float] = None, start_lon: Optional[float] = None):
     with pool.connection() as conn:
         day = day or today_of(conn)
+        start_lat = start_lat if start_lat is not None else settings.get_float("START_LAT")
+        start_lon = start_lon if start_lon is not None else settings.get_float("START_LON")
         pts = []
         flt, p = ("and p.inspector = %s", [inspector]) if inspector else ("", [])
         for r in conn.execute(f"""select p.id, p.violation_type, p.is_demo, h.id as house_id, h.address, h.lat, h.lon from prescriptions p join houses h on h.id = p.house_id
@@ -416,6 +439,7 @@ def visits(day: Optional[date] = None, inspector: Optional[int] = None, start_la
         else:
             pts.sort(key=lambda x: x["address"] or "")
         return {"day": day, "ordered": km is not None, "km_straight": km, "points": pts,
+                "start": {"lat": start_lat, "lon": start_lon} if start_lat is not None and start_lon is not None else None,
                 "note": None if km is not None else "Порядок не оптимизирован: нужны координаты домов и точка старта"}
 
 
@@ -447,3 +471,18 @@ def set_today(body: TodayBody):
         conn.execute("insert into meta values ('today', %s) on conflict (key) do update set value = excluded.value", [body.today.isoformat()])
         n = recompute(conn, today=body.today, types=types)
         return {"today": body.today, "recomputed": n}
+
+
+# --- раздача собранного интерфейса: web/dist после npm run build ---
+WEB_DIST = os.path.join(settings.ROOT, "web", "dist")
+if os.path.isdir(os.path.join(WEB_DIST, "assets")):
+    app.mount("/assets", StaticFiles(directory=os.path.join(WEB_DIST, "assets")), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str):
+        if path.startswith("api/"):
+            raise HTTPException(404, "Нет такого запроса")
+        file = os.path.join(WEB_DIST, path)
+        if path and os.path.isfile(file) and os.path.realpath(file).startswith(os.path.realpath(WEB_DIST) + os.sep):
+            return FileResponse(file)
+        return FileResponse(os.path.join(WEB_DIST, "index.html"))

@@ -128,6 +128,14 @@ def main():
             break
         add(r.mun, r.agency, r.address, r.subsubject, r.last, "обычное")
 
+    # выезды на «сегодня»: шесть проверок предписаний в Калининграде у одного инспектора
+    today_rows = [r for r in rows if r["municipality"] == "27701000" and r["status"] in ("действует", "срок истёк, проверка не проведена")]
+    rnd.shuffle(today_rows)
+    for r in today_rows[:6]:
+        r["status"], r["check_date"], r["inspector"] = "срок истёк, проверка не проведена", today.isoformat(), "Инспектор 1"
+        if r["deadline_date"] >= today.isoformat():
+            r["deadline_date"] = workday(today - timedelta(days=rnd.randint(2, 6))).isoformat()
+
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     with open(a.out, "w", encoding="utf-8", newline="") as fo:
         w = csv.DictWriter(fo, fieldnames=list(rows[0].keys()), lineterminator="\n")
