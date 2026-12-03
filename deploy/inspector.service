@@ -1,0 +1,15 @@
+# Служба systemd для сервера. Поправьте пути и пользователя, затем:
+#   sudo cp deploy/inspector.service /etc/systemd/system/ && sudo systemctl enable --now inspector
+[Unit]
+Description=Помощник жилищного инспектора
+After=network.target postgresql.service
+
+[Service]
+User=inspector
+WorkingDirectory=/opt/inspector
+ExecStart=/opt/inspector/bin/inspector serve
+Restart=on-failure
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=multi-user.target

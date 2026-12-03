@@ -1,0 +1,13 @@
+# Обработчик заданий для локальной модели (нужна Ollama). Необязателен: без него тип проблемы определяют правила.
+[Unit]
+Description=Помощник инспектора: обработчик заданий модели
+After=network.target postgresql.service inspector.service
+
+[Service]
+User=inspector
+WorkingDirectory=/opt/inspector
+ExecStart=/opt/inspector/bin/inspector worker
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

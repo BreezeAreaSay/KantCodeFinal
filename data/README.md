@@ -18,6 +18,7 @@
 | `management_companies.csv` | 610 организаций: ИНН, названия, адреса, телефон, почта, сайт | каталог dominfo.ru плюс лицензиаты из реестра |
 | `houses_catalog.csv` | 10 735 домов из каталога dominfo.ru | старый справочник, оставлен ради ТСЖ и года постройки |
 | `uk_rating_2026.csv` | Рейтинг 216 УК на 30.06.2026 | мониторинг Народного фронта совместно с министерством, uk39region.ru |
+| `house_coords.csv` | Координаты 291 дома с выездами и открытыми обращениями | OpenStreetMap (Nominatim), © участники OpenStreetMap, лицензия ODbL |
 
 Основной источник — реестр лицензий: он официальный и с историей, по нему видно, кто управлял домом в любой день. Каталог dominfo.ru устарел: проверка 20 домов показала совпадение с реестром в 11 случаях из 18.
 
@@ -33,11 +34,22 @@
 
 «Сегодня» в наборе — 17 ноября 2026, последний день датасета. 30 предписаний сделаны под дома, где сейчас есть открытое обращение на ту же тему: на них проверяется подсказка «по дому уже есть предписание по такому же нарушению».
 
-## Как пересобрать
+## Как собрать базу
+
+Обычно хватает одной команды: она привязывает дома из обращений к справочнику, загружает всё в PostgreSQL и ставит координаты из `reference/house_coords.csv` и `derived/house_coords.csv`.
 
 ```
-pip install pandas pyarrow
+bin/inspector-loader load            # около 15 секунд; базу создаёт заново
+bin/inspector-loader geocode         # дозапросить координаты домов с выездами (--all-open — всех открытых обращений)
+```
 
+`geocode` спрашивает геокодер Яндекса, если в `.env` есть `YANDEX_GEOCODER_KEY`, иначе OpenStreetMap. Наружу уходит только адрес дома. Найденное дописывается в `derived/house_coords.csv`, повторный запуск новых запросов не делает. В `reference/house_coords.csv` лежат только координаты из OpenStreetMap (291 дом): условия Яндекса о хранении координат мы не проверяли.
+
+## Как обновить справочники
+
+Нужно, только если пришла новая выгрузка реестра лицензий или нужно заново выдумать демо-предписания. Это скрипты на Python (`pip install -r requirements.txt`):
+
+```
 # 1. справочники из реестра лицензий (выгрузку положить в data/raw)
 python scripts/import_license_registry.py --xlsx "data/raw/Реестр лицензий субъекта РФ 39 на 03.12.2026 20-15-00.xlsx"
 
@@ -45,17 +57,13 @@ python scripts/import_license_registry.py --xlsx "data/raw/Реестр лице
 # python scripts/fetch_uk_registry.py --raw data/raw/dominfo
 # python scripts/build_reference.py --raw data/raw/dominfo --out data/reference   (пишет houses_catalog.csv; после этого повторите шаг 1)
 
-# 2. привязка домов из обращений к справочнику
-python scripts/match_houses.py --appeals data/raw/appeals.parquet \
-    --houses data/reference/houses.csv --out data/derived/appeal_houses.csv
-
-# 3. демо-предписания
+# 2. демо-предписания: им нужна таблица привязки домов, её пишет загрузчик
+bin/inspector-loader load --keep-matches data/derived/appeal_houses.csv
 python scripts/make_demo_prescriptions.py --appeals data/raw/appeals.parquet \
     --appeal-houses data/derived/appeal_houses.csv --out data/demo/prescriptions_demo.csv
 
-# 4. загрузка базы и координаты домов с выездами
-python scripts/load_db.py
-python scripts/geocode_houses.py
+# 3. база заново
+bin/inspector-loader load
 ```
 
-`geocode_houses.py` спрашивает координаты у OpenStreetMap (или у геокодера Яндекса, если в `.env` есть ключ) и запоминает их в `data/derived/house_coords.csv`. Наружу уходит только адрес дома. Повторный запуск новых запросов не делает.
+ФИО из реестра дел в базу не попадают: в названии организации загрузчик вырезает должностное лицо в любом месте строки, инспекторы записываются номерами.

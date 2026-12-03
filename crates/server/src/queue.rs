@@ -1,0 +1,301 @@
+//! Очередь открытых обращений: строки, счётчики над ней и строка «почему» (`brief`).
+
+use std::collections::HashMap;
+
+use axum::Json;
+use axum::extract::State;
+use chrono::NaiveDate;
+use deadpool_postgres::GenericClient;
+use inspector_domain::steps::{self, BriefRow, UK_PENDING};
+use inspector_domain::text::short;
+use inspector_dto::{
+    Brief, BriefKind, Counts, ProblemRef, QueueItem, QueueResponse, Reason, UkRef,
+};
+use tokio_postgres::Row;
+use tokio_postgres::types::{Json as PgJson, ToSql};
+
+use crate::app::{self, App, AppState};
+use crate::db;
+use crate::error::ApiResult;
+use crate::params::{Query, inspector_id};
+
+/// Строки очереди; условие отбора и порядок дописывает вызывающий.
+pub const QUEUE_SQL: &str = "
+select a.id, a.received, a.source, a.subsubject, a.address, a.house_id, a.assignee, a.problem_code,
+       left(a.description, 400) as description, h.territory, h.uk_inn, c.name as uk_name,
+       s.score, s.severity, s.days_left, s.reasons, s.uk_status, s.citizen_status, s.uk_due, s.knm_date
+from appeal_state s
+join appeals a on a.id = s.appeal_id
+left join houses h on h.id = a.house_id
+left join companies c on c.inn = h.uk_inn
+";
+
+/// Строка [`QUEUE_SQL`] до оформления.
+struct Raw {
+    id: i64,
+    received: NaiveDate,
+    source: String,
+    subsubject: Option<String>,
+    address: Option<String>,
+    house_id: Option<i64>,
+    assignee: Option<i32>,
+    problem_code: Option<String>,
+    description: String,
+    territory: Option<String>,
+    uk_inn: Option<String>,
+    uk_name: Option<String>,
+    score: i32,
+    severity: i32,
+    days_left: i32,
+    reasons: Vec<Reason>,
+    uk_status: String,
+    citizen_status: String,
+    uk_due: Option<NaiveDate>,
+    knm_date: Option<NaiveDate>,
+}
+
+impl Raw {
+    fn read(r: &Row) -> ApiResult<Self> {
+        Ok(Raw {
+            id: r.try_get("id")?,
+            received: r.try_get("received")?,
+            source: r.try_get("source")?,
+            subsubject: r.try_get("subsubject")?,
+            address: r.try_get("address")?,
+            house_id: r.try_get("house_id")?,
+            assignee: r.try_get("assignee")?,
+            problem_code: r.try_get("problem_code")?,
+            description: r.try_get("description")?,
+            territory: r.try_get("territory")?,
+            uk_inn: r.try_get("uk_inn")?,
+            uk_name: r.try_get("uk_name")?,
+            score: r.try_get("score")?,
+            severity: r.try_get("severity")?,
+            days_left: r.try_get("days_left")?,
+            reasons: r.try_get::<_, PgJson<Vec<Reason>>>("reasons")?.0,
+            uk_status: r.try_get("uk_status")?,
+            citizen_status: r.try_get("citizen_status")?,
+            uk_due: r.try_get("uk_due")?,
+            knm_date: r.try_get("knm_date")?,
+        })
+    }
+
+    /// Дом есть: пустой номер за дом не считается.
+    fn house(&self) -> Option<i64> {
+        self.house_id.filter(|&id| id != 0)
+    }
+
+    fn problem(&self) -> (Option<&str>, Option<&str>) {
+        (self.problem_code.as_deref(), self.subsubject.as_deref())
+    }
+}
+
+/// Обращение, по которому уже ждут ответ УК: номер, код типа и тема.
+type PendingAppeal = (i64, Option<String>, Option<String>);
+
+/// Строки очереди с полем `brief`. Ему нужны два добора: день запроса в УК и запросы по другим обращениям тех же домов.
+pub async fn queue_rows(
+    db: &impl GenericClient,
+    app: &App,
+    rows: &[Row],
+) -> ApiResult<Vec<QueueItem>> {
+    let rows: Vec<Raw> = rows.iter().map(Raw::read).collect::<ApiResult<_>>()?;
+    let waiting: Vec<i64> = rows
+        .iter()
+        .filter(|r| r.uk_status == "ждём ответ")
+        .map(|r| r.id)
+        .collect();
+    let mut sent: HashMap<i64, NaiveDate> = HashMap::new();
+    if !waiting.is_empty() {
+        for e in db::rows(
+            db,
+            "select distinct on (appeal_id) appeal_id, event_date from events
+               where appeal_id = any($1) and type = 'uk_request_sent' order by appeal_id, id desc",
+            &[&waiting],
+        )
+        .await?
+        {
+            sent.insert(e.try_get("appeal_id")?, e.try_get("event_date")?);
+        }
+    }
+    let mut houses: Vec<i64> = rows
+        .iter()
+        .filter(|r| r.uk_status == "нет запроса")
+        .filter_map(Raw::house)
+        .collect();
+    houses.sort_unstable();
+    houses.dedup();
+    // по дому: (обращение, код типа, тема) тех, по которым уже ждут ответ УК
+    let mut pending: HashMap<i64, Vec<PendingAppeal>> = HashMap::new();
+    if !houses.is_empty() {
+        for o in db::rows(
+            db,
+            "select a.id, a.house_id, a.problem_code, a.subsubject from appeal_state s join appeals a on a.id = s.appeal_id
+               where a.is_open and a.house_id = any($1) and s.uk_status = any($2)",
+            &[&houses, &UK_PENDING.as_slice()],
+        )
+        .await?
+        {
+            pending.entry(o.try_get("house_id")?).or_default().push((
+                o.try_get("id")?,
+                o.try_get("problem_code")?,
+                o.try_get("subsubject")?,
+            ));
+        }
+    }
+    rows.into_iter()
+        .map(|r| {
+            let asked = r
+                .house_id
+                .and_then(|h| pending.get(&h))
+                .is_some_and(|others| {
+                    others.iter().any(|(id, code, topic)| {
+                        *id != r.id
+                            && app.same_problem((code.as_deref(), topic.as_deref()), r.problem())
+                    })
+                });
+            let texts: Vec<&str> = r
+                .reasons
+                .iter()
+                .map(|reason| reason.text.as_str())
+                .collect();
+            let brief = steps::brief(
+                &BriefRow {
+                    uk_status: &r.uk_status,
+                    uk_due: r.uk_due,
+                    knm_date: r.knm_date,
+                    has_house: r.house().is_some(),
+                    has_uk: r.uk_inn.as_deref().is_some_and(|inn| !inn.is_empty()),
+                    reasons: &texts,
+                },
+                sent.get(&r.id).copied(),
+                asked,
+            );
+            let (severity, severity_label) = app.severity(r.severity)?;
+            Ok(QueueItem {
+                id: r.id,
+                received: r.received,
+                source: r.source,
+                house_id: r.house_id,
+                territory: r.territory,
+                text: short(&r.description, 180),
+                problem: ProblemRef {
+                    label: app.problem_label(r.problem_code.as_deref(), r.subsubject.as_deref()),
+                    code: r.problem_code.unwrap_or_default(),
+                },
+                topic: r.subsubject,
+                address: r.address,
+                score: r.score,
+                severity,
+                severity_label,
+                days_left: r.days_left,
+                reply_due: app.reply_due(r.received),
+                reasons: r.reasons,
+                uk_status: app::uk_status(&r.uk_status)?,
+                citizen_status: app::citizen_status(&r.citizen_status)?,
+                uk_due: r.uk_due,
+                knm_date: r.knm_date,
+                assignee: r.assignee,
+                uk: match (r.uk_inn, r.uk_name) {
+                    (Some(inn), Some(name)) if !inn.is_empty() => Some(UkRef { inn, name }),
+                    _ => None,
+                },
+                brief: Brief {
+                    kind: match brief.kind {
+                        steps::BriefKind::State => BriefKind::State,
+                        steps::BriefKind::Flag => BriefKind::Flag,
+                        steps::BriefKind::Reason => BriefKind::Reason,
+                    },
+                    text: brief.text,
+                },
+            })
+        })
+        .collect()
+}
+
+/// Счётчики над очередью: по всем специалистам или по одному.
+pub async fn queue_counts(db: &impl GenericClient, assignee: Option<i32>) -> ApiResult<Counts> {
+    const COUNTS: &str = "select count(*) as open,
+                   count(*) filter (where s.days_left < 0) as reply_overdue,
+                   count(*) filter (where s.days_left between 0 and 5) as reply_soon,
+                   count(*) filter (where s.severity >= 2) as urgent,
+                   count(*) filter (where s.uk_status = 'ответа нет, срок вышел') as uk_overdue,
+                   count(*) filter (where s.uk_status = 'ждём ответ') as uk_waiting
+            from appeal_state s join appeals a on a.id = s.appeal_id where a.is_open";
+    // специалиста № 0 нет: такой номер, как и пустой, значит «все»
+    let r = match assignee.filter(|&a| a != 0) {
+        Some(a) => db::one(db, &format!("{COUNTS} and a.assignee = $1"), &[&a]).await?,
+        None => db::one(db, COUNTS, &[]).await?,
+    };
+    Ok(Counts {
+        open: r.try_get("open")?,
+        reply_overdue: r.try_get("reply_overdue")?,
+        reply_soon: r.try_get("reply_soon")?,
+        urgent: r.try_get("urgent")?,
+        uk_overdue: r.try_get("uk_overdue")?,
+        uk_waiting: r.try_get("uk_waiting")?,
+    })
+}
+
+/// `GET /api/queue`: очередь открытых обращений по приоритету.
+pub async fn queue(State(app): State<AppState>, q: Query) -> ApiResult<Json<QueueResponse>> {
+    let assignee = q.int("assignee")?.map(inspector_id);
+    let territory = q.text("territory").map(str::to_string);
+    let severity = q.int("severity")?.map(inspector_id);
+    let uk_status = q.text("uk_status").map(str::to_string);
+    let citizen_status = q.text("citizen_status").map(str::to_string);
+    let (urgent, soon, uk_waiting) = (q.flag("urgent")?, q.flag("soon")?, q.flag("uk_waiting")?);
+    let limit = q.int_within("limit", 50, Some(0), Some(200))?;
+    let offset = q.int_within("offset", 0, Some(0), None)?;
+
+    let mut filter = String::from(" where a.is_open");
+    let mut params: Vec<&(dyn ToSql + Sync)> = Vec::new();
+    let pending = UK_PENDING.as_slice();
+    let conditions: [(&str, Option<&(dyn ToSql + Sync)>); 6] = [
+        ("a.assignee = ", assignee.as_ref().map(|v| v as _)),
+        ("h.territory = ", territory.as_ref().map(|v| v as _)),
+        ("s.severity = ", severity.as_ref().map(|v| v as _)),
+        ("s.uk_status = ", uk_status.as_ref().map(|v| v as _)),
+        (
+            "s.citizen_status = ",
+            citizen_status.as_ref().map(|v| v as _),
+        ),
+        ("s.uk_status = any", uk_waiting.then_some(&pending as _)),
+    ];
+    for (condition, value) in conditions {
+        if let Some(value) = value {
+            params.push(value);
+            filter.push_str(&format!(" and {condition}(${})", params.len()));
+        }
+    }
+    if urgent {
+        filter.push_str(" and s.severity >= 2");
+    }
+    if soon {
+        filter.push_str(" and s.days_left <= 5");
+    }
+
+    let db = app.pool.get().await?;
+    let total: i64 = db::one(
+        &db,
+        &format!("select count(*) n from appeal_state s join appeals a on a.id = s.appeal_id left join houses h on h.id = a.house_id{filter}"),
+        &params,
+    )
+    .await?
+    .try_get("n")?;
+    let page = format!(
+        "{QUEUE_SQL}{filter} order by s.score desc, a.received, a.id limit ${} offset ${}",
+        params.len() + 1,
+        params.len() + 2
+    );
+    let mut page_params = params.clone();
+    page_params.push(&limit);
+    page_params.push(&offset);
+    let rows = db::rows(&db, &page, &page_params).await?;
+    let counts = queue_counts(&db, assignee).await?;
+    Ok(Json(QueueResponse {
+        total,
+        counts,
+        items: queue_rows(&db, &app, &rows).await?,
+    }))
+}
