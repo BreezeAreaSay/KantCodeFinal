@@ -7,5 +7,6 @@ cd "$(dirname "$0")/.."
 cargo build --release -p inspector-server -p inspector-loader
 (cd crates/web && trunk build --release)
 mkdir -p bin
-cp target/release/inspector target/release/inspector-loader bin/
+T="${CARGO_TARGET_DIR:-target}"
+cp "$T/release/inspector" "$T/release/inspector-loader" bin/
 echo "готово: bin/inspector, bin/inspector-loader, интерфейс в crates/web/dist"

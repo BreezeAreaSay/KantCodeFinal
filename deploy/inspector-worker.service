@@ -1,12 +1,13 @@
 # Обработчик заданий для локальной модели (нужна Ollama). Необязателен: без него тип проблемы определяют правила.
+# Ставится вручную: подставьте папку проекта вместо @ROOT@, скопируйте в /etc/systemd/system/ и systemctl enable --now inspector-worker
 [Unit]
 Description=Помощник инспектора: обработчик заданий модели
 After=network.target postgresql.service inspector.service
 
 [Service]
 User=inspector
-WorkingDirectory=/opt/inspector
-ExecStart=/opt/inspector/bin/inspector worker
+WorkingDirectory=@ROOT@
+ExecStart=@ROOT@/bin/inspector worker
 Restart=on-failure
 
 [Install]
