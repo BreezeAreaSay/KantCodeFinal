@@ -1,0 +1,9 @@
+data/raw/
+data/derived/
+.local/
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+web/dist/
