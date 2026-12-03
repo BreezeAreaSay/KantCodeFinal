@@ -52,7 +52,7 @@ sudo deploy/install.sh --domain hackathon.iampiligrim.space     # 3. без --do
 
 Скрипт сам ставит PostgreSQL, компилятор, Rust и trunk, заводит пользователя `inspector` и базу с паролем (пароль пишет в `.env`), собирает проект (первый раз 5–10 минут), загружает данные (около 15 секунд), ставит службу `inspector` и с `--domain` — nginx. В конце печатает адрес сайта. HTTPS: `sudo certbot --nginx -d домен` — команду скрипт подскажет.
 
-- **Обновить код:** `cd /opt/inspector && sudo git pull && sudo deploy/install.sh` (с тем же `--domain`). Данные не трогаются.
+- **Обновить код:** `cd /opt/inspector && sudo -u inspector git pull && sudo deploy/install.sh` (с тем же `--domain`). Данные не трогаются. Папка принадлежит пользователю `inspector`, поэтому `git pull` — от его имени.
 - **Вернуть данные к исходным** (после показа или проверок): `sudo deploy/install.sh --reload`. Это стирает всё, что сделано в интерфейсе: действия, новые обращения, передачи.
 - **Журнал сервера:** `journalctl -u inspector -f`.
 - Ключ карты Яндекса работает только на домене, который вписан в кабинете разработчика в «Ограничение по HTTP Referer» (сейчас там `hackathon.iampiligrim.space`). На другом адресе экран «Выезды» сам перейдёт на карту OpenStreetMap. Подробнее — `docs/yandex-karty.md`.
