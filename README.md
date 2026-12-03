@@ -41,56 +41,30 @@ scripts/          обновление справочников из новой 
 
 ## Развернуть на сервере
 
-Команды для Ubuntu 22.04 или 24.04. Проект кладём в `/opt/inspector`, работает он от пользователя `inspector`.
-
-**1. Пакеты, база, Rust**
+Сервер с Ubuntu 22.04/24.04 или Debian 12, доступ через sudo, интернет (для пакетов и сборки). Три шага:
 
 ```
-sudo apt install -y build-essential postgresql git curl
-sudo -u postgres psql -c "create user inspector password 'ПАРОЛЬ'" -c "create database inspector owner inspector"
-
-sudo useradd -m inspector && sudo mkdir -p /opt/inspector && sudo chown inspector /opt/inspector
-sudo -iu inspector
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -t wasm32-unknown-unknown
-source ~/.cargo/env
-curl -sL https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C ~/.cargo/bin
+sudo git clone https://github.com/BreezeAreaSay/KantCodeFinal.git /opt/inspector && cd /opt/inspector
+# 1. выгрузку организаторов положить в /opt/inspector/data/raw/ (appeals.parquet, «Жилищный надзор 2026.xlsx»)
+# 2. ключи Яндекса, если есть: sudo cp .env.example .env и вписать YANDEX_MAPS_JS_KEY, YANDEX_GEOCODER_KEY
+sudo deploy/install.sh --domain hackathon.iampiligrim.space     # 3. без --domain сайт будет на http://адрес-сервера:8000
 ```
 
-**2. Код, данные, настройки**
+Скрипт сам ставит PostgreSQL, компилятор, Rust и trunk, заводит пользователя `inspector` и базу с паролем (пароль пишет в `.env`), собирает проект (первый раз 5–10 минут), загружает данные (около 15 секунд), ставит службу `inspector` и с `--domain` — nginx. В конце печатает адрес сайта. HTTPS: `sudo certbot --nginx -d домен` — команду скрипт подскажет.
 
-```
-git clone https://github.com/BreezeAreaSay/KantCodeFinal.git /opt/inspector && cd /opt/inspector
-# выгрузку организаторов скопировать в /opt/inspector/data/raw/
-cp .env.example .env    # и заполнить: DATABASE_URL=postgresql://inspector:ПАРОЛЬ@127.0.0.1:5432/inspector, ключи Яндекса
-```
+- **Обновить код:** `cd /opt/inspector && sudo git pull && sudo deploy/install.sh` (с тем же `--domain`). Данные не трогаются.
+- **Вернуть данные к исходным** (после показа или проверок): `sudo deploy/install.sh --reload`. Это стирает всё, что сделано в интерфейсе: действия, новые обращения, передачи.
+- **Журнал сервера:** `journalctl -u inspector -f`.
+- Ключ карты Яндекса работает только на домене, который вписан в кабинете разработчика в «Ограничение по HTTP Referer» (сейчас там `hackathon.iampiligrim.space`). На другом адресе экран «Выезды» сам перейдёт на карту OpenStreetMap. Подробнее — `docs/yandex-karty.md`.
+- Обработчик заданий для локальной модели ставится отдельно, если нужна модель: `deploy/inspector-worker.service`.
 
-**3. Сборка и база**
+Проверено: проект, развёрнутый из одних файлов git, собирается `deploy/build.sh` (3 минуты при прогретом кэше), загружается и проходит обход всех экранов. Сам `install.sh` целиком (с установкой пакетов от root) на чистом сервере не запускался: на машине разработки нет прав администратора.
 
-```
-deploy/build.sh                   # первая сборка 5–10 минут: сервер, загрузчик, интерфейс
-bin/inspector-loader load         # около 15 секунд; базу создаёт заново
-bin/inspector-loader geocode      # координаты домов с выездами: из справочника и, если не хватает, у геокодера
-bin/inspector serve               # проверить вручную: http://адрес:8000
-```
-
-**4. Постоянная работа**
-
-```
-sudo cp deploy/inspector.service /etc/systemd/system/ && sudo systemctl enable --now inspector
-sudo cp deploy/nginx.conf /etc/nginx/sites-enabled/inspector && sudo systemctl reload nginx   # поправьте server_name
-```
-
-Без nginx можно поставить в `.env` `HOST=0.0.0.0` и открыть порт 8000.
-
-Ключ карты Яндекса работает только на домене, который вписан в кабинете разработчика в «Ограничение по HTTP Referer» (сейчас там `hackathon.iampiligrim.space`). На другом адресе экран «Выезды» сам перейдёт на карту OpenStreetMap. Подробнее — `docs/yandex-karty.md`.
-
-**Обновить код:** `git pull && deploy/build.sh && sudo systemctl restart inspector`.
-
-**Сбросить данные к исходным** (после показа или проверок): `bin/inspector-loader load && sudo systemctl restart inspector`. Загрузчик стирает всё, что сделано в интерфейсе: действия, новые обращения, передачи.
+Если нужно поставить вручную — шаги те же, что в `deploy/install.sh`, он короткий и прокомментирован.
 
 ## Запуск на своей машине
 
-То же без systemd и nginx: PostgreSQL (можно `docker compose up -d db` — база на порту 54329, пользователь `kant`), `.env` из `.env.example`, затем `deploy/build.sh`, `bin/inspector-loader load`, `bin/inspector serve` и `http://localhost:8000`.
+Без systemd и nginx: PostgreSQL (можно `docker compose up -d db` — база на порту 54329, пользователь `kant`, как в `.env.example`), Rust с целью `wasm32-unknown-unknown` и [trunk](https://github.com/trunk-rs/trunk/releases), затем `cp .env.example .env`, `deploy/build.sh`, `bin/inspector-loader load`, `bin/inspector serve` и `http://localhost:8000`.
 
 Чтобы править экраны и сразу видеть результат: в одном окне `cargo run -p inspector-server -- serve`, в другом `cd crates/web && trunk serve --port 8100 --proxy-backend http://127.0.0.1:8000/api/` и `http://localhost:8100`. У каждого экрана есть свой предпросмотр — правила в `crates/web-ui/CONVENTIONS.md`.
 
