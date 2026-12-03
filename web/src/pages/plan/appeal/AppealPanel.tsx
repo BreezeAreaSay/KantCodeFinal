@@ -1,9 +1,10 @@
 // Карточка обращения — правая часть плана на день.
 // Сверху вниз: шапка с состоянием и действиями, подсказки, причины приоритета, текст; рядом — дом; в конце — журнал.
 import { useEffect, useRef, useState } from "react";
-import { useAppeal } from "../../../api/hooks";
+import { useAddEvent, useAppeal } from "../../../api/hooks";
 import type { AppealDetail } from "../../../api/types";
-import { Empty, ErrorBox, Loading } from "../../../ui";
+import { useInspector } from "../../../state/inspector";
+import { Button, Empty, ErrorBox, Loading } from "../../../ui";
 import { ActionModal } from "./ActionModal";
 import { Actions } from "./Actions";
 import { AppealHeader } from "./AppealHeader";
@@ -38,10 +39,26 @@ export function AppealPanel({ appealId }: { appealId: number | null }) {
   return <div className="appeal" ref={root}>{content}</div>;
 }
 
+/** Обращение закрыли по ошибке — одной кнопкой возвращаем его в очередь. */
+function Reopen({ appeal }: { appeal: AppealDetail }) {
+  const { inspectorId } = useInspector();
+  const add = useAddEvent(appeal.id);
+  return (
+    <div className="appeal__actions">
+      <div className="appeal__actions-row">
+        <Button disabled={add.isPending} onClick={() => add.mutate({ type: "reopened", author: inspectorId })}>Вернуть в работу</Button>
+        {add.isError ? <span role="alert">{add.error instanceof Error ? add.error.message : "Не удалось вернуть обращение"}</span> : null}
+      </div>
+    </div>
+  );
+}
+
 function AppealView({ appeal }: { appeal: AppealDetail }) {
   const [draft, setDraft] = useState<DraftRequest | null>(null);
   const [action, setAction] = useState<SmallAction | null>(null);
   const active = canAct(appeal);
+  // вернуть можно только то, что закрыли в этой системе; старые обращения с ответом из выгрузки — нет
+  const closedHere = !appeal.is_open && appeal.events.some((e) => e.type === "closed");
 
   // После закрытия окна возвращаем фокус на кнопку, которая его открыла.
   const opener = useRef<HTMLElement | null>(null);
@@ -68,6 +85,7 @@ function AppealView({ appeal }: { appeal: AppealDetail }) {
           <div className="appeal__main">
             <AppealHeader appeal={appeal}>
               {active ? <Actions appeal={appeal} onDraft={openDraft} onAction={openAction} /> : null}
+              {closedHere ? <Reopen appeal={appeal} /> : null}
             </AppealHeader>
             {active ? <Hints appeal={appeal} onDraft={openDraft} /> : null}
             <PriorityBlock appeal={appeal} onFixProblem={active ? () => openAction("problem_changed") : undefined} />

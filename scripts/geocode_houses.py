@@ -245,9 +245,9 @@ def apply_cache(conn) -> int:
             lat, lon = float(r["lat"]), float(r["lon"])
         except (KeyError, TypeError, ValueError):
             continue
-        n += conn.execute("""update houses set lat = %s, lon = %s where municipality = %s and address = %s
+        n += conn.execute("""update houses set lat = %s, lon = %s where municipality = %s and (address = %s or %s = any(aliases))
                              and (lat is distinct from %s or lon is distinct from %s)""",
-                          [lat, lon, r["municipality"], r["address"], lat, lon]).rowcount
+                          [lat, lon, r["municipality"], r["address"], r["address"], lat, lon]).rowcount
     return n
 
 

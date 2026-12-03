@@ -87,6 +87,7 @@ export function Segmented<T extends string | number>({ value, onChange, options,
 /** Окно поверх страницы. Закрывается кнопкой, клавишей Esc и щелчком по затемнению. */
 export function Modal({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const pressedOutside = useRef(false);
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
@@ -94,7 +95,14 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
     if (!open && d.open) d.close();
   }, [open]);
   return (
-    <dialog ref={ref} className={`modal${wide ? " modal--wide" : ""}`} onClose={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+    <dialog
+      ref={ref}
+      className={`modal${wide ? " modal--wide" : ""}`}
+      onClose={onClose}
+      // закрываем по щелчку мимо окна, но не когда выделение текста мышью закончилось за его краем
+      onMouseDown={(e) => { pressedOutside.current = e.target === ref.current; }}
+      onClick={(e) => { if (e.target === ref.current && pressedOutside.current) onClose(); }}
+    >
       {open ? (
         <>
           <div className="modal__head"><h3>{title}</h3><Button variant="ghost" onClick={onClose} aria-label="Закрыть">Закрыть</Button></div>

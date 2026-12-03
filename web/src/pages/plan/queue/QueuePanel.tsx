@@ -21,17 +21,19 @@ type RowProps = { selectedId: number | null; onSelect: (id: number) => void };
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** Счётчики по всей очереди, а не по выбранным фильтрам: так их считает сервер. */
-function Counters({ counts }: { counts: Meta["counts"] | undefined }) {
+/** Счётчики по очереди специалиста или по всей очереди; фильтры тяжести и статуса на них не влияют. */
+function Counters({ counts, mine }: { counts: Meta["counts"] | undefined; mine: boolean }) {
   const items: { n: number | undefined; label: string; title: string; alarm?: boolean }[] = [
-    { n: counts?.open, label: "всего открыто", title: "Открытые обращения у всех специалистов" },
+    mine
+      ? { n: counts?.open, label: "открыто у вас", title: "Ваши открытые обращения" }
+      : { n: counts?.open, label: "всего открыто", title: "Открытые обращения у всех специалистов" },
     { n: counts?.urgent, label: "срочных", title: "Авария, угроза жизни или нет услуги" },
     { n: counts?.reply_soon, label: "срок ответа в ближайшие 5 дней", title: "Срок ответа заявителю истекает в ближайшие 5 дней" },
     { n: counts?.reply_overdue, label: "срок ответа вышел", title: "Срок ответа заявителю уже вышел", alarm: true },
     { n: counts?.uk_overdue, label: "УК не ответила в срок", title: "Управляющая компания не ответила на запрос в срок", alarm: true },
   ];
   return (
-    <ul className="queue__counts" aria-label="Вся очередь">
+    <ul className="queue__counts" aria-label={mine ? "Ваша очередь" : "Вся очередь"}>
       {items.map((it) => (
         <li key={it.label} className={`queue__count${it.alarm && it.n ? " queue__count--alarm" : ""}`} title={it.title}>
           <b className="num">{fmtNumber(it.n)}</b>
@@ -57,7 +59,7 @@ function QueueTail({ filters, offset, limit, selectedId, onSelect }: RowProps & 
   );
 }
 
-export function QueuePanel({ selectedId, onSelect }: { selectedId: number | null; onSelect: (id: number) => void }) {
+export function QueuePanel({ selectedId, onSelect }: { selectedId: number | null; onSelect: (id: number, opts?: { replace?: boolean }) => void }) {
   const { inspectorId } = useInspector();
   const meta = useMeta();
   const [scope, setScope] = useState<Scope>("mine");
@@ -87,7 +89,7 @@ export function QueuePanel({ selectedId, onSelect }: { selectedId: number | null
   useEffect(() => {
     if (autoSelected.current || selectedId != null || firstId == null) return;
     autoSelected.current = true;
-    onSelect(firstId);
+    onSelect(firstId, { replace: true }); // автовыбор не должен оставлять в истории пустой шаг «/plan»
   }, [selectedId, firstId, onSelect]);
 
   // Обращение выбрали не щелчком по строке (только что добавили, открыли по ссылке) — один раз показываем, где оно в очереди.
@@ -175,7 +177,7 @@ export function QueuePanel({ selectedId, onSelect }: { selectedId: number | null
   return (
     <div className="queue" ref={rootRef}>
       <div className="queue__head">
-        <Counters counts={meta.data?.counts} />
+        <Counters counts={scope === "mine" ? data?.counts : meta.data?.counts} mine={scope === "mine"} />
         <div className="spread">
           <Segmented<Scope>
             label="Чьи обращения показывать"

@@ -12,7 +12,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from core.address import (norm_house, norm_street, split_appeal_address, split_registry_address, street_key,
+from core.address import (house_fits, norm_house, norm_street, split_appeal_address, split_registry_address, street_key,
                           street_type, territory_of)
 
 def main():
@@ -27,6 +27,7 @@ def main():
     for r in ref:
         area, settlement, street, house = split_registry_address(r["address"])
         r["_terr"], r["_settlement"], r["_house"] = territory_of(area, settlement), settlement, norm_house(house)
+        r["_type"] = street_type(street)
         if not r["_terr"] or r["_house"] is None:
             continue
         by_typed[(r["_terr"], norm_street(street), street_type(street))].append(r)
@@ -47,26 +48,25 @@ def main():
         res = {"municipality": mun, "address": addr, "appeals": int(n), "houseguid": "", "registry_address": "",
                "uk_inn": "", "uk_name": "", "match": "нет"}
         if h and terr:
-            cands = (by_typed.get((terr, norm_street(street), street_type(street)))
-                     or by_street.get((terr, norm_street(street))) or by_key.get((terr, street_key(street))) or [])
-            overlap = [c for c in cands if c["_house"][0] <= h[1] and h[0] <= c["_house"][1]]
-            exact = [c for c in overlap if c["_house"] == h]
+            st, tp = norm_street(street), street_type(street)
+            # тип улицы важен: «пл. Победы» и «пр-кт Победы» — разные адреса. Без типа («ул.») ищем по названию.
+            cands = by_typed.get((terr, st, tp)) or (by_street.get((terr, st)) if tp == "улица" else None)
+            if not cands:
+                cands = [c for c in by_key.get((terr, street_key(street)), []) if tp == "улица" or c["_type"] == tp]
+            fits = [(c, house_fits(h, c["_house"])) for c in cands]
+            exact = [c for c, f in fits if f == "точное"]
+            ranged = [c for c, f in fits if f == "диапазон"]
             pick, quality = None, "нет"
-            if len({c["houseguid"] for c in exact}) == 1:
-                pick, quality = exact[0], "точное"
-            elif not exact and overlap:
-                same = [c for c in overlap if c["_house"][2] == h[2]] or overlap
-                if len({c["houseguid"] for c in same}) == 1:
-                    pick, quality = same[0], "по диапазону"
-                elif len({c["uk_inn"] for c in same}) == 1:
-                    pick, quality = same[0], "по диапазону, УК одна"
+            for found, label in ((exact, "точное"), (ranged, "по диапазону")):
+                if not found:
+                    continue
+                if len({c["houseguid"] for c in found}) == 1:
+                    pick, quality = found[0], label
+                elif len({c["uk_inn"] for c in found}) == 1:
+                    pick, quality = found[0], label + ", УК одна"
                 else:
                     quality = "неоднозначно"
-            elif len({c["houseguid"] for c in exact}) > 1:
-                if len({c["uk_inn"] for c in exact}) == 1:
-                    pick, quality = exact[0], "точное, УК одна"
-                else:
-                    quality = "неоднозначно"
+                break
             res["match"] = quality
             if pick:
                 res.update(houseguid=pick["houseguid"], registry_address=pick["address"], uk_inn=pick["uk_inn"], uk_name=pick["uk_name"])

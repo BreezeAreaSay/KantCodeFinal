@@ -58,3 +58,19 @@ def test_anonymize_and_letter():
 def test_route_returns_all_points():
     r = best_order((54.71, 20.51), [(54.72, 20.50), (54.70, 20.45), (54.74, 20.55), (54.71, 20.52)])
     assert sorted(r["order"]) == [0, 1, 2, 3] and r["km"] > 0
+
+
+def test_house_fits_keeps_different_houses_apart():
+    from core.address import house_fits, norm_house, short_registry_address, split_appeal_address
+    whole = norm_house("52-62")
+    assert house_fits(norm_house("54"), whole) == "диапазон"
+    assert house_fits(norm_house("55"), whole) is None       # нечётная сторона улицы
+    assert house_fits(norm_house("59А"), whole) is None      # дом с литерой — отдельный дом
+    assert house_fits(norm_house("46Б"), norm_house("46")) is None
+    assert house_fits(norm_house("46"), norm_house("46")) == "точное"
+    assert house_fits(norm_house("57-59"), norm_house("57-61")) == "диапазон"
+    assert short_registry_address("236008, Калининградская обл, г. Калининград, ул. А.Невского, д. 137-143") == "ул. А.Невского, д. 137-143"
+    assert short_registry_address("238420, Калининградская обл, р-н. Багратионовский, г. Багратионовск, ул. Багратиона, д. 8") == "г. Багратионовск, ул. Багратиона, д. 8"
+    assert split_appeal_address("г. Багратионовск, ул. Багратиона, д. 8") == ("ул. Багратиона", "8")
+    assert split_appeal_address("Гайдара 90") == ("Гайдара", "90")          # адрес набран от руки
+    assert norm_house("90, кв. 32") == (90, 90, "")                          # квартира в номер дома не входит

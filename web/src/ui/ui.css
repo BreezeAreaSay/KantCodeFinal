@@ -56,6 +56,6 @@
 .reasons { display: grid; gap: 4px; font-size: var(--text-s); }
 .reasons li { display: grid; grid-template-columns: 34px 1fr; gap: 6px; }
 .reasons .points { font-variant-numeric: tabular-nums; color: var(--text-muted); text-align: right; }
-.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: var(--text-s); }
+.kv { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: var(--text-s); }
 .kv dt { color: var(--text-secondary); }
 .kv dd { margin: 0; }

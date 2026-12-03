@@ -185,7 +185,7 @@ export function ActionModal({ appeal, action, onClose }: { appeal: AppealDetail;
         ) : null}
         <label className="appeal__check">
           <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-          <span>Подтверждаю: работа завершена, обращение уйдёт из очереди. Вернуть его в работу отсюда нельзя.</span>
+          <span>Подтверждаю: работа завершена, обращение уйдёт из очереди.</span>
         </label>
       </>
     );

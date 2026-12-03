@@ -66,3 +66,27 @@ def test_other_screens(client):
     assert len(client.get("/api/load").json()["inspectors"]) == 20
     assert client.get("/api/meta").json()["counts"]["open"] > 0
     assert "points" in client.get("/api/visits").json()
+
+
+def test_new_appeal_finds_house_however_address_is_typed(client):
+    """Адрес набран от руки, с квартирой или так, как дом пишут жители: обращение всё равно попадает на дом из реестра."""
+    from api.main import pool
+    made = []
+    try:
+        ids = set()
+        for address in ("ул. Гайдара, д. 90", "Гайдара 90", "ул. Гайдара, д. 90, кв. 32"):
+            d = client.post("/api/appeals", json={"text": "В подъезде не убирают уже месяц", "address": address}).json()
+            made.append(d["id"])
+            assert d["house"] and d["house"]["uk"], address
+            ids.add(d["house"]["id"])
+        assert len(ids) == 1
+        assert d["apartment"] == "32" and "кв" not in d["address"]
+        letter = client.post(f"/api/appeals/{made[1]}/draft", json={"kind": "uk_request"}).json()
+        assert "ул. Гайдара, д. 90" in letter["body"]          # в письме адрес из реестра, а не «Гайдара 90»
+        events = client.post(f"/api/appeals/{made[0]}/events", json={"type": "closed", "payload": {"result": "проверка"}}).json()
+        assert events["is_open"] is False
+        assert client.post(f"/api/appeals/{made[0]}/events", json={"type": "reopened"}).json()["is_open"] is True
+    finally:
+        with pool.connection() as conn:
+            for table, col in (("jobs", "appeal_id"), ("events", "appeal_id"), ("appeal_state", "appeal_id"), ("appeals", "id")):
+                conn.execute(f"delete from {table} where {col} = any(%s)", [made])

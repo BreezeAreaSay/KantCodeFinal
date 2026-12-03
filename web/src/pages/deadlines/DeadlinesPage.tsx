@@ -83,7 +83,10 @@ function DeadlineRow({ item }: { item: DeadlineItem }) {
   const body = (
     <>
       <span><Badge tone={visit ? "info" : "neutral"} title={visit ? "Выезд на место" : undefined}>{item.kind}</Badge></span>
-      <span className="deadlines__address">{item.address ?? <span className="muted">адрес не указан</span>}</span>
+      <span className="deadlines__address">
+        {item.address ?? <span className="muted">адрес не указан</span>}
+        {item.title ? <span className="secondary"> · {item.title}</span> : null}
+      </span>
       <span className="deadlines__ref">{ref}{item.demo ? <DemoTag /> : null}</span>
       <span className="deadlines__days"><Badge tone={daysTone(item.days)}>{daysText(item.days)}</Badge></span>
     </>

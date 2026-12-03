@@ -12,6 +12,10 @@ async function handle<T>(res: Response): Promise<T> {
     try {
       const body = await res.json();
       if (typeof body?.detail === "string") message = body.detail;
+      // ошибка проверки полей приходит списком: показываем, какое поле не прошло
+      else if (Array.isArray(body?.detail) && body.detail.length) {
+        message = "Сервер не принял данные: " + body.detail.map((d: { loc?: unknown[]; msg?: string }) => `${(d.loc ?? []).slice(1).join(".")} — ${d.msg ?? ""}`).join("; ");
+      }
     } catch {
       /* тело не JSON — оставляем общее сообщение */
     }

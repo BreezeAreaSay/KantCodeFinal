@@ -30,7 +30,8 @@ export interface QueueItem {
   assignee: number | null;
   uk: UkRef | null;
 }
-export interface QueueResponse { total: number; items: QueueItem[] }
+/** counts — счётчики по тому же специалисту, что и список (без фильтров тяжести и статуса). */
+export interface QueueResponse { total: number; counts: Meta["counts"]; items: QueueItem[] }
 export interface QueueFilters {
   assignee?: number;
   territory?: string;
@@ -88,6 +89,10 @@ export interface HouseSummary {
   year_built: number | null;
   lat: number | null;
   lon: number | null;
+  /** Адрес дома в реестре лицензий, если дом там найден. */
+  registry_address: string | null;
+  /** Как этот же дом пишут в обращениях: дом «137-143» встречается как «д. 143», «д. 137» и т. д. */
+  aliases: string[];
   uk: HouseUk | null;
   /** Откуда взята УК и насколько надёжно найден дом в реестре */
   uk_note: string | null;
@@ -113,9 +118,12 @@ export interface TimelineItem {
 }
 export interface MonthCount { month: string; n: number }
 export interface HouseDetail extends HouseSummary {
+  /** Два года по месяцам, включая месяцы без обращений. */
   monthly: MonthCount[];
   open_appeals: QueueItem[];
   timeline: TimelineItem[];
+  /** Сколько записей в ленте всего; в timeline приходят последние 60. */
+  timeline_total: number;
 }
 export interface HouseSearchItem { id: number; address: string; territory: string | null; municipality: string; uk_name: string | null }
 
@@ -207,7 +215,7 @@ export interface Draft {
 
 export type EventType =
   | "uk_request_sent" | "uk_letter_sent" | "uk_answered" | "citizen_answered" | "knm_planned"
-  | "priority_adjusted" | "problem_changed" | "assigned" | "closed";
+  | "priority_adjusted" | "problem_changed" | "assigned" | "closed" | "reopened";
 export interface NewEventBody { type: EventType; payload?: Record<string, unknown>; author?: number }
 
 export interface CompanyBrief { inn: string; name: string; email: string | null; territory: string | null; houses_count: number | null; rating_score: number | null }
@@ -222,7 +230,7 @@ export interface CompanyDetail {
   email: string | null;
   site: string | null;
   houses_count: number | null;
-  rating: { score: number; rank: number | null; source: string } | null;
+  rating: { score: number; rank: number | null; of: number; source: string } | null;
   stats: { houses_with_appeals: number; appeals_365d: number; appeals_90d: number; open_now: number };
   cases: { n: number; fines: number; paid: number; not_fulfilled: number };
   prescriptions: { status: string; n: number }[];
@@ -257,6 +265,8 @@ export interface VisitPoint {
   lat: number | null;
   lon: number | null;
   demo?: boolean;
+  /** Номер специалиста, чей это выезд. */
+  inspector: number | null;
 }
 export interface VisitsResponse {
   day: string;

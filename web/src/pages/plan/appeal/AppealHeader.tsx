@@ -26,7 +26,7 @@ function ClosedNotice({ appeal }: { appeal: AppealDetail }) {
   return (
     <Notice>
       <strong>Обращение закрыто{closed ? ` ${fmtDate(closed.date)}` : ""}.</strong>{" "}
-      {result ? `Чем закончилось: ${result}. ` : ""}Действия по нему недоступны.
+      {result ? `Чем закончилось: ${result}.` : ""}
     </Notice>
   );
 }

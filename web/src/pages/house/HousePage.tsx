@@ -21,7 +21,6 @@ const KINDS: { value: KindFilter; label: string; empty: string }[] = [
 ];
 
 /** Сервер отдаёт в ленте не больше стольких записей. */
-const TIMELINE_LIMIT = 60;
 
 const notGiven = (text: string) => <span className="muted">{text}</span>;
 
@@ -49,6 +48,11 @@ export function HousePage() {
       <div className="house__head">
         <h1>{h.address}</h1>
         <p className="house__sub">{about}</p>
+        {h.aliases.length ? (
+          <p className="house__small">
+            В обращениях этот дом пишут и так: {h.aliases.slice(0, 6).join("; ")}{h.aliases.length > 6 ? ` и ещё ${h.aliases.length - 6}` : ""}
+          </p>
+        ) : null}
       </div>
 
       <div className="house__cols">
@@ -174,7 +178,7 @@ export function HousePage() {
         ) : (
           <Card><Empty>{KINDS.find((k) => k.value === kind)?.empty}</Empty></Card>
         )}
-        {h.timeline.length >= TIMELINE_LIMIT ? <p className="house__small">В ленте — последние {TIMELINE_LIMIT} записей; более ранние здесь не показаны.</p> : null}
+        {h.timeline_total > h.timeline.length ? <p className="house__small">Показаны последние {h.timeline.length} из {fmtNumber(h.timeline_total)} записей; более ранние здесь не показаны.</p> : null}
       </Section>
     </div>
   );

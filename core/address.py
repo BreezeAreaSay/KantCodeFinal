@@ -45,6 +45,7 @@ def norm_house(s: str):
     Возвращает (первый номер, последний номер, суффикс) или None.
     """
     s = (s or "").lower().replace("ё", "е")
+    s = re.sub(r"[,\s]+(кв|квартира|оф|офис|пом|помещение|под|подъезд)\b\.?.*$", "", s)  # «90, кв. 32» -> «90»
     s = re.sub(r"\b(д|дом)\b\.?", " ", s)
     s = re.sub(r"[№n]", " ", s)
     s = re.sub(r"\bлит(ера|ер)?\b\.?\s*", "", s)
@@ -64,10 +65,39 @@ def norm_house(s: str):
     return a, b, suffix
 
 
+def house_fits(asked, known):
+    """Тот ли это дом: номер из обращения против номера из справочника (оба после norm_house).
+
+    «точное» — номера совпали. «диапазон» — дом записан диапазоном («52-62»), а номер без литеры
+    лежит внутри и стоит на той же стороне улицы. None — это разные дома: «59А» не входит в «52-62»,
+    «55» тоже (нечётная сторона), «46Б» не равен «46».
+    """
+    if not asked or not known:
+        return None
+    if asked == known:
+        return "точное"
+    a0, a1, a_sfx = asked
+    k0, k1, k_sfx = known
+    if a_sfx or k_sfx or (a0 == a1 and k0 == k1):
+        return None
+    if a1 < k0 or k1 < a0:
+        return None
+
+    def sides(lo, hi):
+        return {lo % 2} if lo % 2 == hi % 2 else {0, 1}
+    return "диапазон" if sides(a0, a1) & sides(k0, k1) else None
+
+
 def split_appeal_address(addr: str):
     """Адрес из обращений: «ул. Гайдара, д. 90» -> («ул. Гайдара», «90»)."""
     m = re.match(r"^(.*?),\s*д\.\s*(.+)$", addr or "")
-    return (m.group(1), m.group(2)) if m else (addr or "", "")
+    if not m:  # набрано от руки: «Гайдара 90», «ул. Гайдара 90а к1»
+        m = re.match(r"^(.*?[а-яё.])[\s,]+(?:дом\s+)?(\d+\s*[а-яё]?(?:\s*[-–/]\s*\d+\s*[а-яё]?)?(?:[\s,]*(?:к|корп|корпус)\.?\s*\d+)?)\s*$",
+                     (addr or "").strip(), flags=re.I)
+    if not m:
+        return addr or "", ""
+    # «г. Гурьевск, ул. Ленина» -> «ул. Ленина»: населённый пункт перед улицей в название не входит
+    return m.group(1).split(",")[-1].strip(), m.group(2)
 
 
 def split_registry_address(addr: str):
@@ -91,6 +121,19 @@ def split_registry_address(addr: str):
         else:
             street = p
     return area, settlement, street, ", ".join(house_parts)
+
+
+def short_registry_address(addr: str) -> str:
+    """«236008, Калининградская обл, г. Калининград, ул. А.Невского, д. 137-143» -> «ул. А.Невского, д. 137-143».
+
+    Населённый пункт остаётся, если это не сам Калининград: «г. Багратионовск, ул. Багратиона, д. 8».
+    """
+    _, settlement, street, house = split_registry_address(addr)
+    if not house or not (street or settlement):
+        return ""
+    if re.match(r"^(г|город)\.?\s*калининград$", settlement.strip().lower()):
+        settlement = ""
+    return ", ".join(p for p in (settlement, street, house) if p)
 
 
 # часть названия города или района -> первое слово названия муниципалитета в обращениях

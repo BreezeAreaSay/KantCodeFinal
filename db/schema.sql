@@ -14,6 +14,7 @@ create table if not exists houses (
     id bigserial primary key,
     municipality text not null default '', territory text, address text not null,
     houseguid text, registry_address text,
+    aliases text[],                                -- как этот же дом пишут в обращениях: «ул. Невского, д. 143» при доме «137-143»
     uk_inn text references companies (inn), uk_match text,   -- uk_match: насколько надёжно найдена УК
     year_built int, lat double precision, lon double precision,
     unique (municipality, address)

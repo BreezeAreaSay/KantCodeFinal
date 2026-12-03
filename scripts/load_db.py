@@ -13,7 +13,7 @@ import pyarrow.parquet as pq
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core import db
-from core.address import norm_house, norm_street, split_appeal_address, street_type, territory_of
+from core.address import house_fits, norm_house, norm_street, short_registry_address, split_appeal_address, street_type, territory_of
 from core.problems import ProblemTypes
 from core.state import recompute
 
@@ -61,8 +61,8 @@ def main():
         rt = rating.get(c["inn"], {})
         seen.add(c["inn"])
         cur.execute("insert into companies values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", [
-            c["inn"], c["ogrn"], c["type"], c["name_short"] or c["name_full"], c["name_full"], c["territory"], c["legal_address"],
-            c["phone"], c["email"] or None, c["site"] or None, c["dispatcher_phone"], int(c["houses_count"] or 0),
+            c["inn"], c["ogrn"] or None, c["type"], c["name_short"] or c["name_full"], c["name_full"], c["territory"] or None, c["legal_address"] or None,
+            c["phone"] or None, c["email"] or None, c["site"] or None, c["dispatcher_phone"] or None, int(c["houses_count"] or 0),
             int(rt["score"]) if rt else None, int(rt["rank"]) if rt else None, "каталог"])
     for inn, rt in rating.items():
         if inn not in seen:
@@ -99,27 +99,52 @@ def main():
         if ok:
             return max(ok, key=lambda r: r["start"])["uk_inn"], "реестр лицензий"
         return (fallback, "каталог") if fallback else (None, "в реестре лицензий действующей записи нет")
+    # сколько домов у каждой организации на «сегодня» прототипа: по всему реестру, а не только по домам из обращений
+    managed = collections.Counter()
+    for guid in history:
+        inn, _ = uk_today(guid, None)
+        if inn:
+            managed[inn] += 1
+    for inn in {r["uk_inn"] for rs in history.values() for r in rs} & known_inn:
+        cur.execute("update companies set houses_count = %s where inn = %s", [managed.get(inn, 0), inn])
+
+    # один дом в обращениях пишут по-разному («ул. А.Невского, д. 143», «ул. Александра Невского, д. 137»):
+    # всё, что привязалось к одной записи справочника, становится одним домом
     house_id, index = {}, collections.defaultdict(list)
+    groups, used = collections.OrderedDict(), set()
     for r in csv.DictReader(open(os.path.join(ROOT, "data/derived/appeal_houses.csv"), encoding="utf-8")):
-        y = year.get(r["houseguid"]) or ""
-        terr = names.get(r["municipality"], "")
-        inn, src = uk_today(r["houseguid"], r["uk_inn"] or None) if r["houseguid"] else (None, "")
+        key = (r["municipality"], r["houseguid"]) if r["houseguid"] else (r["municipality"], "адрес:" + r["address"])
+        groups.setdefault(key, []).append(r)
+    for (mun, _), rs in sorted(groups.items(), key=lambda kv: not kv[1][0]["houseguid"]):  # сначала дома из справочника
+        rs.sort(key=lambda r: -int(r["appeals"]))
+        r = rs[0]
+        guid = r["houseguid"]
+        address = (short_registry_address(r["registry_address"]) if guid else "") or r["address"]
+        if (mun, address) in used:
+            address = next((x["address"] for x in rs if (mun, x["address"]) not in used), f"{address} ({guid[:8]})")
+        used.add((mun, address))
+        aliases = sorted({x["address"] for x in rs} - {address})
+        y = year.get(guid) or ""
+        terr = names.get(mun, "")
+        inn, src = uk_today(guid, r["uk_inn"] or None) if guid else (None, "")
         if inn not in known_inn:
             inn = None
-        note = "; ".join(x for x in (src, f"адрес: {r['match']}" if r["houseguid"] else "") if x) or "нет"
+        quality = "точное" if any(x["match"].startswith("точное") for x in rs) else r["match"]
+        note = "; ".join(x for x in (src, f"адрес: {quality}" if guid else "") if x) or "нет"
         row = cur.execute(
-            """insert into houses (municipality, territory, address, houseguid, registry_address, uk_inn, uk_match, year_built)
-               values (%s,%s,%s,%s,%s,%s,%s,%s) returning id""",
-            [r["municipality"], terr, r["address"], r["houseguid"] or None, r["registry_address"] or None, inn,
+            """insert into houses (municipality, territory, address, houseguid, registry_address, aliases, uk_inn, uk_match, year_built)
+               values (%s,%s,%s,%s,%s,%s,%s,%s,%s) returning id""",
+            [mun, terr, address, guid or None, r["registry_address"] or None, aliases or None, inn,
              note, int(y) if y.isdigit() and int(y) > 1700 else None]).fetchone()
-        for m in history.get(r["houseguid"], []) if r["houseguid"] else []:
+        for m in history.get(guid, []) if guid else []:
             cur.execute("insert into house_management (house_id, uk_inn, uk_name, start_date, end_date, excluded_date, exclusion_basis) values (%s,%s,%s,%s,%s,%s,%s)",
                         [row["id"], m["uk_inn"] if m["uk_inn"] in known_inn else None, m["uk_name"], m["start"] or None, m["end"] or None, m["excluded"] or None, m["exclusion_basis"] or None])
-        house_id[(r["municipality"], r["address"])] = row["id"]
-        street, house = split_appeal_address(r["address"])
-        h = norm_house(house)
-        if h:
-            index[(terr.split(" ")[0], norm_street(street))].append((h, street_type(street), row["id"]))
+        for variant in {x["address"] for x in rs} | {address}:
+            house_id[(mun, variant)] = row["id"]
+            street, house = split_appeal_address(variant)
+            h = norm_house(house)
+            if h:
+                index[(terr.split(" ")[0], norm_street(street))].append((h, street_type(street), row["id"]))
 
     cur.executemany("insert into inspectors values (%s, %s, null)", [(i, f"Инспектор {i}") for i in range(1, 21)])
 
@@ -151,7 +176,7 @@ def main():
         for k in range(min(4, len(words)), 0, -1):
             cands = index.get((terr, " ".join(words[-k:])))
             if cands and h:
-                hit = [c for c in cands if c[0][0] <= h[1] and h[0] <= c[0][1]]
+                hit = [c for c in cands if house_fits(h, c[0])]
                 hit = [c for c in hit if c[1] == stype] or hit
                 exact = [c for c in hit if c[0] == h]
                 pick = exact or hit

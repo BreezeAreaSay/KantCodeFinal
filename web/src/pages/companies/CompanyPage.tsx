@@ -51,7 +51,7 @@ export function CompanyPage() {
 
       <div className="companies__tiles">
         <Card className="companies__tile"><Stat label="Домов в управлении" value={fmtNumber(c.houses_count)} /></Card>
-        <Card className="companies__tile"><Stat label="Домов с обращениями" value={fmtNumber(c.stats.houses_with_appeals)} /></Card>
+        <Card className="companies__tile"><Stat label="Домов с обращениями за год" value={fmtNumber(c.stats.houses_with_appeals)} /></Card>
         <Card className="companies__tile"><Stat label="Обращений за год" value={fmtNumber(c.stats.appeals_365d)} /></Card>
         <Card className="companies__tile"><Stat label="Обращений за 90 дней" value={fmtNumber(c.stats.appeals_90d)} /></Card>
         <Card className="companies__tile"><Stat label="Открыто сейчас" value={fmtNumber(c.stats.open_now)} /></Card>
@@ -143,7 +143,7 @@ function Rating({ rating }: { rating: CompanyDetail["rating"] }) {
       <div className="companies__rating">
         <span className="companies__rating-score">{fmtNumber(rating.score)} из 100</span>
         <Badge tone={tone}>{word}</Badge>
-        {rating.rank != null ? <span className="secondary">место {fmtNumber(rating.rank)}</span> : null}
+        {rating.rank != null ? <span className="secondary">место {fmtNumber(rating.rank)} из {fmtNumber(rating.of)}</span> : null}
       </div>
       <p className="companies__sub">Источник: {rating.source}</p>
     </div>

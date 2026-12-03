@@ -5,6 +5,7 @@
 """
 import json
 import os
+import re
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from typing import Any, Optional
@@ -21,8 +22,8 @@ from core import db, settings
 
 settings.load_env()
 
-from core.address import norm_house, norm_street, split_appeal_address
-from core.anonymize import scrub
+from core.address import house_fits, norm_house, norm_street, split_appeal_address, street_type
+from core.anonymize import extract_apartment, scrub
 from core.letters import CITIZEN_KINDS, add_workdays, citizen_answer, info_letter, uk_request
 from core.problems import ProblemTypes
 from core.route import best_order
@@ -52,6 +53,7 @@ EVENT_TYPES = {
     "problem_changed": "Тип проблемы изменён",
     "assigned": "Передано другому специалисту",
     "closed": "Обращение закрыто",
+    "reopened": "Обращение возвращено в работу",
 }
 
 
@@ -88,17 +90,44 @@ left join companies c on c.inn = h.uk_inn
 """
 
 
+def queue_counts(conn, assignee=None):
+    """Счётчики над очередью: по всем специалистам или по одному."""
+    flt, p = (" and a.assignee = %s", [assignee]) if assignee else ("", [])
+    return conn.execute(
+        f"""select count(*) as open,
+                   count(*) filter (where s.days_left < 0) as reply_overdue,
+                   count(*) filter (where s.days_left between 0 and 5) as reply_soon,
+                   count(*) filter (where s.severity >= 2) as urgent,
+                   count(*) filter (where s.uk_status = 'ответа нет, срок вышел') as uk_overdue
+            from appeal_state s join appeals a on a.id = s.appeal_id where a.is_open{flt}""", p).fetchone()
+
+
+def month_series(conn, today, sql, params):
+    """Обращения по месяцам за два года, включая месяцы без обращений. sql отдаёт пары (первый день месяца, число)."""
+    first = date(today.year - 2 + (today.month == 12), today.month % 12 + 1, 1)
+    got = {r["m"]: r["n"] for r in conn.execute(sql, [first, today] + params)}
+    out, y, m = [], first.year, first.month
+    while (y, m) <= (today.year, today.month):
+        out.append({"month": f"{y}-{m:02d}", "n": got.get(date(y, m, 1), 0)})
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def rating_of(conn, score, rank):
+    if score is None:
+        return None
+    total = conn.execute("select count(*) n from companies where rating_rank is not null").fetchone()["n"]
+    return {"score": score, "rank": rank, "of": total, "source": "мониторинг Народного фронта и министерства, 30.06.2026"}
+
+
+GREETING = re.compile(r"Уважаем(ый|ая)(\s+[А-ЯЁ][а-яё]+){1,3}\s*[!,.]?\s*")
+
+
 @app.get("/api/meta", summary="Сегодняшняя дата прототипа, счётчики, справочники")
 def meta():
     with pool.connection() as conn:
         today = today_of(conn)
-        c = conn.execute(
-            """select count(*) filter (where a.is_open) as open,
-                      count(*) filter (where a.is_open and s.days_left < 0) as reply_overdue,
-                      count(*) filter (where a.is_open and s.days_left between 0 and 5) as reply_soon,
-                      count(*) filter (where a.is_open and s.severity >= 2) as urgent,
-                      count(*) filter (where a.is_open and s.uk_status = 'ответа нет, срок вышел') as uk_overdue
-               from appeal_state s join appeals a on a.id = s.appeal_id""").fetchone()
+        c = queue_counts(conn)
         inspectors = conn.execute("select id, name from inspectors order by id").fetchall()
     return {"today": today, "counts": c, "inspectors": inspectors, "severity_labels": types.severity_labels,
             "problem_types": [{"code": t["code"], "label": t["label"], "severity": t["severity"], "norm_days": t.get("norm_days"),
@@ -121,7 +150,8 @@ def queue(assignee: Optional[int] = None, territory: Optional[str] = None, sever
     with pool.connection() as conn:
         total = conn.execute("select count(*) n from appeal_state s join appeals a on a.id = s.appeal_id left join houses h on h.id = a.house_id" + w, params).fetchone()["n"]
         rows = conn.execute(QUEUE_SQL + w + " order by s.score desc, a.received, a.id limit %s offset %s", params + [limit, offset]).fetchall()
-    return {"total": total, "items": [queue_row(r) for r in rows]}
+        counts = queue_counts(conn, assignee)
+    return {"total": total, "counts": counts, "items": [queue_row(r) for r in rows]}
 
 
 def house_timeline(conn, house_id, limit=40, exclude_appeal=None):
@@ -133,8 +163,11 @@ def house_timeline(conn, house_id, limit=40, exclude_appeal=None):
         if r["id"] == exclude_appeal:
             continue
         items.append({"date": r["received"], "kind": "обращение", "appeal_id": r["id"], "title": r["subsubject"],
-                      "text": short(r["description"]), "answer": short(r["answer"], 260) if r["answer"] else None, "open": r["is_open"]})
-    for r in conn.execute("select e.event_date, e.type, e.payload, e.appeal_id from events e where e.house_id = %s order by e.id desc limit %s", [house_id, limit]):
+                      "text": short(r["description"]), "open": r["is_open"],
+                      # в ответах встречается обращение по имени и отчеству: в ленте дома оно не нужно
+                      "answer": short(GREETING.sub("", r["answer"]), 260) if r["answer"] else None})
+    for r in conn.execute("select e.event_date, e.type, e.payload, e.appeal_id from events e where e.house_id = %s and e.appeal_id is distinct from %s order by e.id desc limit %s",
+                          [house_id, exclude_appeal, limit]):
         items.append({"date": r["event_date"], "kind": "действие", "appeal_id": r["appeal_id"], "title": EVENT_TYPES.get(r["type"], r["type"]),
                       "text": short((r["payload"] or {}).get("note") or (r["payload"] or {}).get("body") or "")})
     for r in conn.execute("select case_date, article, org_name, trigger, decision, fine from cases where house_id = %s order by case_date desc", [house_id]):
@@ -145,6 +178,12 @@ def house_timeline(conn, house_id, limit=40, exclude_appeal=None):
                       "text": f"{r['requirement']}. Срок до {r['deadline_date'].strftime('%d.%m.%Y')}, статус: {r['status']}", "demo": r["is_demo"]})
     items.sort(key=lambda x: (x["date"] or date.min), reverse=True)
     return items[:limit]
+
+
+def house_timeline_total(conn, house_id):
+    return conn.execute("""select (select count(*) from appeals where house_id = %(h)s) + (select count(*) from events where house_id = %(h)s)
+                                  + (select count(*) from cases where house_id = %(h)s) + (select count(*) from prescriptions where house_id = %(h)s) as n""",
+                        {"h": house_id}).fetchone()["n"]
 
 
 def house_summary(conn, house_id, today):
@@ -160,13 +199,21 @@ def house_summary(conn, house_id, today):
                          from appeals where house_id = %s""", [today, today, house_id]).fetchone()
     topics = conn.execute("select subsubject as topic, count(*) n from appeals where house_id = %s and received >= %s::date - 90 group by 1 order by 2 desc limit 5", [house_id, today]).fetchall()
     pres = conn.execute("select id, violation_type, requirement, issued_date, deadline_date, check_date, status, is_demo from prescriptions where house_id = %s and status in ('действует', 'срок истёк, проверка не проведена') order by deadline_date", [house_id]).fetchall()
+    # прототип живёт в своём «сегодня»: записи реестра с более поздними датами ещё не случились
+    history = conn.execute(
+        """select uk_inn, uk_name, start_date,
+                  case when end_date <= %(t)s then end_date end as end_date,
+                  case when excluded_date <= %(t)s then excluded_date end as excluded_date,
+                  case when excluded_date <= %(t)s then exclusion_basis end as exclusion_basis
+           from house_management where house_id = %(h)s and (start_date is null or start_date <= %(t)s)
+           order by start_date desc nulls last""", {"h": house_id, "t": today}).fetchall()
     return {"id": h["id"], "address": h["address"], "territory": h["territory"], "year_built": h["year_built"],
-            "lat": h["lat"], "lon": h["lon"],
+            "lat": h["lat"], "lon": h["lon"], "registry_address": h["registry_address"], "aliases": h["aliases"] or [],
             "uk": {"inn": h["uk_inn"], "name": h["uk_name"], "email": h["uk_email"], "phone": h["uk_phone"],
                    "rating_score": h["rating_score"], "rating_rank": h["rating_rank"],
                    "source": h["uk_match"]} if h["uk_inn"] else None,
             "uk_note": h["uk_match"],
-            "management_history": conn.execute("select uk_inn, uk_name, start_date, end_date, excluded_date, exclusion_basis from house_management where house_id = %s order by start_date desc nulls last", [house_id]).fetchall(),
+            "management_history": history,
             "stats": {**st, "topics_90d": topics}, "active_prescriptions": pres}
 
 
@@ -228,19 +275,33 @@ class NewAppeal(BaseModel):
 
 
 def find_house(conn, municipality, address):
+    """Дом по адресу из обращения: сначала как написано (в том числе среди известных написаний), потом по улице и номеру."""
     if not address:
         return None
-    row = conn.execute("select id from houses where municipality = %s and lower(address) = lower(%s)", [municipality, address.strip()]).fetchone()
+    address = address.strip()
+    row = conn.execute("select id from houses where municipality = %s and (lower(address) = lower(%s) or %s = any(aliases)) order by houseguid nulls last limit 1",
+                       [municipality, address, address]).fetchone()
     if row:
         return row["id"]
     street, house = split_appeal_address(address)
-    h, st = norm_house(house), norm_street(street)
+    h, st, tp = norm_house(house), norm_street(street), street_type(street)
     if not h or not st:
         return None
-    for r in conn.execute("select id, address from houses where municipality = %s and lower(address) like %s", [municipality, f"%{st.split()[-1]}%"]):
-        s2, h2 = split_appeal_address(r["address"])
-        if norm_street(s2) == st and norm_house(h2) == h:
-            return r["id"]
+    key = st.split()[-1]
+    # сначала полное название улицы, потом последнее слово («юрия гагарина» и «гагарина»); в каждом — точный номер, потом диапазон
+    found = {(full, fit): set() for full in (True, False) for fit in ("точное", "диапазон")}
+    for r in conn.execute("""select id, address, aliases from houses where municipality = %s
+                             and (lower(address) like %s or lower(coalesce(array_to_string(aliases, ' '), '')) like %s)""",
+                          [municipality, f"%{key}%", f"%{key}%"]):
+        for variant in [r["address"]] + (r["aliases"] or []):
+            s2, h2 = split_appeal_address(variant)
+            fit = house_fits(h, norm_house(h2))
+            n2 = norm_street(s2)
+            if fit and street_type(s2) == tp and n2.split()[-1:] == [key]:
+                found[(n2 == st, fit)].add(r["id"])
+    for ids in found.values():
+        if ids:
+            return ids.pop() if len(ids) == 1 else None  # несколько разных домов — не угадываем
     return None
 
 
@@ -248,6 +309,10 @@ def find_house(conn, municipality, address):
 def create_appeal(body: NewAppeal):
     clean = scrub(body.text)
     problem = types.classify(clean["text"], body.topic or "")
+    apartment = clean["apartment"]
+    if body.address:  # «ул. Гайдара, д. 90, кв. 32»: квартира — в своё поле, в адресе дома её быть не должно
+        apartment = apartment or extract_apartment(body.address)
+        body.address = re.sub(r"[,\s]+(кв|квартира)\b\.?\s*\S+\s*$", "", body.address.strip(), flags=re.I)
     with pool.connection() as conn:
         today = today_of(conn)
         hid = body.house_id or find_house(conn, body.municipality, body.address)
@@ -260,7 +325,7 @@ def create_appeal(body: NewAppeal):
                                     problem_code, problem_by, is_open, assignee)
                values (%s, %s, 'Многоквартирные дома', %s, %s, %s, %s, %s, %s, %s, %s, 'правила', true, %s) returning id""",
             [body.source, today, body.topic or problem["label"], body.municipality, hid, body.address, body.applicant, body.text,
-             clean["apartment"], problem["code"], body.assignee]).fetchone()
+             apartment, problem["code"], body.assignee]).fetchone()
         conn.execute("insert into jobs (kind, appeal_id) values ('analyze', %s)", [row["id"]])
         recompute(conn, [row["id"]], today=today, types=types)
         return appeal_detail(conn, row["id"]) | {"personal_data_found": clean["found"]}
@@ -281,7 +346,9 @@ def draft(appeal_id: int, body: DraftRequest):
         if body.uk_inn:
             uk = conn.execute("select inn, name, email from companies where inn = %s", [body.uk_inn]).fetchone()
         problem = types.describe(d["problem"]["code"], d["topic"] or "")
-        address = d["address"] or (d["house"] or {}).get("address") or ""
+        # в письме — адрес из обращения («д. 59» точнее, чем дом «57-63»); если он набран от руки не по форме — адрес дома из реестра
+        house_address = (d["house"] or {}).get("address") or ""
+        address = d["address"] if d["address"] and (", д. " in d["address"] or not house_address) else house_address
         if body.kind == "uk_request":
             return uk_request(problem, address, d["apartment"], uk, today, types.cfg["uk_answer_days"], about=d["problem"]["about"] or "")
         if body.kind == "info_letter":
@@ -324,6 +391,8 @@ def add_event(appeal_id: int, body: NewEvent):
             conn.execute("update appeals set problem_code = %s, problem_by = 'инспектор' where id = %s", [body.payload["code"], appeal_id])
         elif body.type == "closed":
             conn.execute("update appeals set is_open = false, closed_at = %s where id = %s", [today, appeal_id])
+        elif body.type == "reopened":
+            conn.execute("update appeals set is_open = true, closed_at = null where id = %s", [appeal_id])
         conn.execute("insert into events (appeal_id, house_id, type, payload, author, event_date, due_date) values (%s, %s, %s, %s::jsonb, %s, %s, %s)",
                      [appeal_id, a["house_id"], body.type, json.dumps(body.payload, ensure_ascii=False), body.author, today, due])
         recompute(conn, [appeal_id], today=today, types=types)
@@ -335,11 +404,11 @@ def find_houses(search: str = "", limit: int = Query(15, le=50)):
     words = [w for w in search.replace(",", " ").split() if w]
     if not words:
         return []
-    cond = " and ".join(["h.address ilike %s"] * len(words))
+    cond = " and ".join(["(h.address || ' ' || coalesce(array_to_string(h.aliases, ' '), '')) ilike %s"] * len(words))
     with pool.connection() as conn:
         return conn.execute(f"""select h.id, h.address, h.territory, h.municipality, c.name as uk_name
                                 from houses h left join companies c on c.inn = h.uk_inn where {cond}
-                                order by (h.municipality = '27701000') desc, length(h.address), h.address limit %s""",
+                                order by (h.municipality = '27701000') desc, (h.houseguid is null), length(h.address), h.address limit %s""",
                             [f"%{w}%" for w in words] + [limit]).fetchall()
 
 
@@ -350,9 +419,10 @@ def get_house(house_id: int):
         h = house_summary(conn, house_id, today)
         if not h:
             raise HTTPException(404, "Дом не найден")
-        monthly = conn.execute("select to_char(date_trunc('month', received), 'YYYY-MM') as month, count(*) n from appeals where house_id = %s and received >= %s::date - 730 group by 1 order by 1", [house_id, today]).fetchall()
+        monthly = month_series(conn, today, "select date_trunc('month', received)::date as m, count(*) n from appeals where received between %s and %s and house_id = %s group by 1", [house_id])
         opened = conn.execute(QUEUE_SQL + " where a.is_open and a.house_id = %s order by s.score desc", [house_id]).fetchall()
-        return h | {"monthly": monthly, "open_appeals": [queue_row(r) for r in opened], "timeline": house_timeline(conn, house_id, limit=60)}
+        return h | {"monthly": monthly, "open_appeals": [queue_row(r) for r in opened],
+                    "timeline": house_timeline(conn, house_id, limit=60), "timeline_total": house_timeline_total(conn, house_id)}
 
 
 @app.get("/api/companies", summary="Поиск управляющей компании по названию или ИНН")
@@ -369,20 +439,20 @@ def get_company(inn: str):
         c = conn.execute("select * from companies where inn = %s", [inn]).fetchone()
         if not c:
             raise HTTPException(404, "Организация не найдена")
-        st = conn.execute("""select count(distinct h.id) as houses_with_appeals,
+        st = conn.execute("""select count(distinct h.id) filter (where a.received >= %s::date - 365) as houses_with_appeals,
                                     count(a.id) filter (where a.received >= %s::date - 365) as appeals_365d,
                                     count(a.id) filter (where a.received >= %s::date - 90) as appeals_90d,
                                     count(a.id) filter (where a.is_open) as open_now
-                             from houses h left join appeals a on a.house_id = h.id where h.uk_inn = %s""", [today, today, inn]).fetchone()
+                             from houses h left join appeals a on a.house_id = h.id where h.uk_inn = %s""", [today, today, today, inn]).fetchone()
         cases = conn.execute("select count(*) n, coalesce(sum(fine), 0) fines, coalesce(sum(paid), 0) paid, count(*) filter (where trigger = 'не исполнено предписание') as not_fulfilled from cases where uk_inn = %s", [inn]).fetchone()
         pres = conn.execute("select status, count(*) n from prescriptions where uk_inn = %s group by 1 order by 2 desc", [inn]).fetchall()
         top = conn.execute("""select h.id, h.address, count(*) n, count(distinct a.applicant) applicants from houses h join appeals a on a.house_id = h.id
                               where h.uk_inn = %s and a.received >= %s::date - 365 group by h.id, h.address order by n desc limit 10""", [inn, today]).fetchall()
-        monthly = conn.execute("""select to_char(date_trunc('month', a.received), 'YYYY-MM') as month, count(*) n from houses h join appeals a on a.house_id = h.id
-                                  where h.uk_inn = %s and a.received >= %s::date - 730 group by 1 order by 1""", [inn, today]).fetchall()
+        monthly = month_series(conn, today, """select date_trunc('month', a.received)::date as m, count(*) n from houses h join appeals a on a.house_id = h.id
+                                               where a.received between %s and %s and h.uk_inn = %s group by 1""", [inn])
         return {"inn": c["inn"], "name": c["name"], "name_full": c["name_full"], "type": c["type"], "territory": c["territory"],
                 "legal_address": c["legal_address"], "phone": c["phone"], "email": c["email"], "site": c["site"],
-                "houses_count": c["houses_count"], "rating": {"score": c["rating_score"], "rank": c["rating_rank"], "source": "мониторинг Народного фронта и министерства, 30.06.2026"} if c["rating_score"] is not None else None,
+                "houses_count": c["houses_count"], "rating": rating_of(conn, c["rating_score"], c["rating_rank"]),
                 "stats": st, "cases": cases, "prescriptions": pres, "top_houses": top, "monthly": monthly}
 
 
@@ -428,23 +498,29 @@ def visits(day: Optional[date] = None, inspector: Optional[int] = None, start_la
         start_lon = start_lon if start_lon is not None else settings.get_float("START_LON")
         pts = []
         flt, p = ("and p.inspector = %s", [inspector]) if inspector else ("", [])
-        for r in conn.execute(f"""select p.id, p.violation_type, p.is_demo, h.id as house_id, h.address, h.lat, h.lon from prescriptions p join houses h on h.id = p.house_id
+        for r in conn.execute(f"""select p.id, p.violation_type, p.is_demo, p.inspector, h.id as house_id, h.address, h.lat, h.lon from prescriptions p join houses h on h.id = p.house_id
                                   where p.check_date = %s and p.status in ('действует', 'срок истёк, проверка не проведена') {flt}""", [day] + p):
-            pts.append({"kind": "проверка предписания", "title": r["violation_type"], "prescription_id": r["id"], "house_id": r["house_id"], "address": r["address"], "lat": r["lat"], "lon": r["lon"], "demo": r["is_demo"]})
+            pts.append({"kind": "проверка предписания", "title": r["violation_type"], "prescription_id": r["id"], "house_id": r["house_id"], "address": r["address"], "lat": r["lat"], "lon": r["lon"], "demo": r["is_demo"], "inspector": r["inspector"]})
         flt, p = ("and a.assignee = %s", [inspector]) if inspector else ("", [])
-        for r in conn.execute(f"""select a.id, a.subsubject, h.id as house_id, h.address, h.lat, h.lon from appeal_state s join appeals a on a.id = s.appeal_id
+        for r in conn.execute(f"""select a.id, a.subsubject, a.assignee, h.id as house_id, h.address, h.lat, h.lon from appeal_state s join appeals a on a.id = s.appeal_id
                                   join houses h on h.id = a.house_id where s.knm_date = %s {flt}""", [day] + p):
-            pts.append({"kind": "контрольное мероприятие", "title": r["subsubject"], "appeal_id": r["id"], "house_id": r["house_id"], "address": r["address"], "lat": r["lat"], "lon": r["lon"]})
-        located = all(x["lat"] is not None and x["lon"] is not None for x in pts)
-        km = None
-        if pts and located and start_lat is not None and start_lon is not None:
-            res = best_order((start_lat, start_lon), [(x["lat"], x["lon"]) for x in pts])
-            pts, km = [pts[i] for i in res["order"]], res["km"]
+            pts.append({"kind": "контрольное мероприятие", "title": r["subsubject"], "appeal_id": r["id"], "house_id": r["house_id"], "address": r["address"], "lat": r["lat"], "lon": r["lon"], "inspector": r["assignee"]})
+        # порядок считаем по домам с координатами; остальные встают в конец списка
+        located = [x for x in pts if x["lat"] is not None and x["lon"] is not None]
+        unknown = sorted((x for x in pts if x["lat"] is None or x["lon"] is None), key=lambda x: x["address"] or "")
+        km, note = None, None
+        if located and start_lat is not None and start_lon is not None:
+            res = best_order((start_lat, start_lon), [(x["lat"], x["lon"]) for x in located])
+            located, km = [located[i] for i in res["order"]], res["km"]
+            if unknown:
+                note = f"Без координат: {len(unknown)}. Эти адреса стоят в конце списка и в маршрут не входят."
         else:
-            pts.sort(key=lambda x: x["address"] or "")
-        return {"day": day, "ordered": km is not None, "km_straight": km, "points": pts,
+            located.sort(key=lambda x: x["address"] or "")
+            if pts:
+                note = "Порядок не оптимизирован: нужны координаты домов и точка старта"
+        return {"day": day, "ordered": km is not None, "km_straight": km, "points": located + unknown,
                 "start": {"lat": start_lat, "lon": start_lon} if start_lat is not None and start_lon is not None else None,
-                "note": None if km is not None else "Порядок не оптимизирован: нужны координаты домов и точка старта"}
+                "note": note}
 
 
 @app.get("/api/load", summary="Нагрузка по специалистам")

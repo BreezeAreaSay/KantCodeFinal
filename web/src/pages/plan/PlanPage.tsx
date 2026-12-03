@@ -9,7 +9,7 @@ export function PlanPage() {
   const selectedId = appealId ? Number(appealId) : null;
   return (
     <div className="plan">
-      <div className="plan__queue"><QueuePanel selectedId={selectedId} onSelect={(id) => navigate(`/plan/${id}`)} /></div>
+      <div className="plan__queue"><QueuePanel selectedId={selectedId} onSelect={(id, opts) => navigate(`/plan/${id}`, { replace: opts?.replace })} /></div>
       <div className="plan__appeal"><AppealPanel appealId={selectedId} /></div>
     </div>
   );
