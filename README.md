@@ -41,10 +41,31 @@ scripts/          обновление справочников из новой 
 
 ## Развернуть на сервере
 
-Сервер с Ubuntu 22.04/24.04 или Debian 12, доступ через sudo, интернет (для пакетов и сборки). Три шага:
+Сервер с Ubuntu 22.04/24.04 или Debian 12, доступ через sudo, интернет (для пакетов и сборки).
+
+**Доступ к репозиторию.** По логину и паролю GitHub больше не пускает. Для сервера удобнее всего ключ развёртывания: он даёт только чтение и только этого репозитория и не привязан к чьему-то личному аккаунту.
 
 ```
-sudo git clone https://github.com/BreezeAreaSay/KantCodeFinal.git /opt/inspector && cd /opt/inspector
+sudo ssh-keygen -t ed25519 -N "" -C "inspector-server" -f /root/.ssh/kantcode
+sudo cat /root/.ssh/kantcode.pub
+```
+
+Выведенную строку добавляет владелец репозитория: на GitHub в репозитории Settings → Deploy keys → Add deploy key, галочку «Allow write access» не ставить. Затем:
+
+```
+sudo GIT_SSH_COMMAND="ssh -i /root/.ssh/kantcode -o StrictHostKeyChecking=accept-new" \
+     git clone git@github.com:BreezeAreaSay/KantCodeFinal.git /opt/inspector
+sudo git -C /opt/inspector config core.sshCommand "ssh -i /root/.ssh/kantcode"
+```
+
+Пока код не влит в `main`, добавьте к `git clone` ключ `--branch task/etot-repozitorii-dlya-hakatona-skoro-bud-137c3935`.
+
+Другой способ — токен: GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token; Repository access — только KantCodeFinal, Permissions → Contents — Read-only. Клонировать по `https://github.com/BreezeAreaSay/KantCodeFinal.git`, на запрос пароля ввести токен. Токен не пересылайте в чат и не кладите в git.
+
+**Установка.** Три шага:
+
+```
+cd /opt/inspector
 # 1. выгрузку организаторов положить в /opt/inspector/data/raw/ (appeals.parquet, «Жилищный надзор 2026.xlsx»)
 # 2. ключи Яндекса, если есть: sudo cp .env.example .env и вписать YANDEX_MAPS_JS_KEY, YANDEX_GEOCODER_KEY
 sudo deploy/install.sh --domain hackathon.iampiligrim.space     # 3. без --domain сайт будет на http://адрес-сервера:8000
@@ -52,7 +73,7 @@ sudo deploy/install.sh --domain hackathon.iampiligrim.space     # 3. без --do
 
 Скрипт сам ставит PostgreSQL, компилятор, Rust и trunk, заводит пользователя `inspector` и базу с паролем (пароль пишет в `.env`), собирает проект (первый раз 5–10 минут), загружает данные (около 15 секунд), ставит службу `inspector` и с `--domain` — nginx. В конце печатает адрес сайта. HTTPS: `sudo certbot --nginx -d домен` — команду скрипт подскажет.
 
-- **Обновить код:** `cd /opt/inspector && sudo -u inspector git pull && sudo deploy/install.sh` (с тем же `--domain`). Данные не трогаются. Папка принадлежит пользователю `inspector`, поэтому `git pull` — от его имени.
+- **Обновить код:** `cd /opt/inspector && sudo git -c safe.directory=/opt/inspector pull && sudo deploy/install.sh` (с тем же `--domain`). Данные не трогаются.
 - **Вернуть данные к исходным** (после показа или проверок): `sudo deploy/install.sh --reload`. Это стирает всё, что сделано в интерфейсе: действия, новые обращения, передачи.
 - **Журнал сервера:** `journalctl -u inspector -f`.
 - Ключ карты Яндекса работает только на домене, который вписан в кабинете разработчика в «Ограничение по HTTP Referer» (сейчас там `hackathon.iampiligrim.space`). На другом адресе экран «Выезды» сам перейдёт на карту OpenStreetMap. Подробнее — `docs/yandex-karty.md`.
