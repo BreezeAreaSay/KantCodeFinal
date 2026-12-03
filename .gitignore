@@ -10,3 +10,5 @@ web/dist/
 target/
 dist/
 bin/
+models/*.gguf
+/.idea/
