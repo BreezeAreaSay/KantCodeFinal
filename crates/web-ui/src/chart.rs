@@ -33,15 +33,15 @@ fn use_width(el: NodeRef<html::Div>, fallback: f64) -> ReadSignal<f64> {
     width
 }
 
-fn nice_max(max: f64) -> f64 {
-    if max <= 4.0 {
-        return 4.0;
-    }
-    let step = [1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0]
+/// Шаг и число делений оси: шаг — «круглое» число, делений не больше пяти, верх оси не ниже наибольшего значения.
+/// Подписи всегда целые: при наибольшем 10 это 0, 2, 4, 6, 8, 10, а не 0, 2.5, 5…
+fn axis_steps(max: f64) -> (f64, u32) {
+    let max = max.max(4.0);
+    let step = [1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 2500.0, 5000.0, 10000.0]
         .into_iter()
-        .find(|s| max / s <= 4.0)
-        .unwrap_or(10000.0);
-    (max / step).ceil() * step
+        .find(|s| (max / s).ceil() <= 5.0)
+        .unwrap_or(20000.0);
+    (step, (max / step).ceil() as u32)
 }
 
 fn fmt_value(v: f64) -> String {
@@ -84,7 +84,8 @@ pub fn LineChart(
     const R: f64 = 8.0;
     const T: f64 = 8.0;
     const B: f64 = 24.0;
-    let max = Memo::new(move |_| points.with(|p| nice_max(p.iter().flat_map(|x| [x.value, x.before.unwrap_or(0.0)]).fold(0.0, f64::max))));
+    let axis = Memo::new(move |_| points.with(|p| axis_steps(p.iter().flat_map(|x| [x.value, x.before.unwrap_or(0.0)]).fold(0.0, f64::max))));
+    let max = Memo::new(move |_| { let (step, n) = axis.get(); step * n as f64 });
     let n = move || points.with(|p| p.len());
     let x = move |i: usize| {
         let n = n().max(2);
@@ -127,14 +128,14 @@ pub fn LineChart(
             <svg viewBox=move || format!("0 0 {} {}", width.get(), height) height=height role="img"
                 on:pointermove=on_move on:pointerleave=move |_| set_hover.set(None)>
                 <g class="chart__grid">
-                    {move || (0..=4).map(|k| { let v = max.get() * k as f64 / 4.0; view! { <line x1=L x2=move || width.get() - R y1=y(v) y2=y(v)/> } }).collect_view()}
+                    {move || { let (step, n) = axis.get(); (0..=n).map(|k| { let v = step * k as f64; view! { <line x1=L x2=move || width.get() - R y1=y(v) y2=y(v)/> } }).collect_view() }}
                 </g>
                 <g class="chart__axis">
-                    {move || (0..=4).map(|k| { let v = max.get() * k as f64 / 4.0; view! { <text x=L - 8.0 y=y(v) + 4.0 text-anchor="end">{fmt_value(v)}</text> } }).collect_view()}
+                    {move || { let (step, n) = axis.get(); (0..=n).map(|k| { let v = step * k as f64; view! { <text x=L - 8.0 y=y(v) + 4.0 text-anchor="end">{fmt_value(v)}</text> } }).collect_view() }}
                     {move || {
                         let n = n();
                         let every = ((n as f64) / (width.get() / 120.0).max(3.0)).ceil().max(1.0) as usize;
-                        points.get().into_iter().enumerate().filter(|(i, _)| i % every == 0 || *i + 1 == n).filter(|(i, _)| *i + 1 == n || n - 1 - i >= every / 2 + 1).map(|(i, p)| {
+                        points.get().into_iter().enumerate().filter(|(i, _)| i % every == 0 || *i + 1 == n).filter(|(i, _)| *i + 1 == n || n - 1 - i > every / 2).map(|(i, p)| {
                             let anchor = if i == 0 { "start" } else if i + 1 == n { "end" } else { "middle" };
                             view! { <text x=x(i) y=height - 6.0 text-anchor=anchor>{p.label}</text> }
                         }).collect_view()
@@ -164,7 +165,13 @@ pub fn LineChart(
 /// Столбцы по месяцам (обращения по дому или по компании за два года). Один цвет, наведение показывает число.
 /// Подписи месяцев — через один-два, чтобы не слипались; последний месяц обычно неполный — об этом пишет экран.
 #[component]
-pub fn BarChart(#[prop(into)] points: Signal<Vec<Point>>, #[prop(into)] label_now: String, #[prop(default = 200.0)] height: f64) -> impl IntoView {
+pub fn BarChart(
+    #[prop(into)] points: Signal<Vec<Point>>,
+    #[prop(into)] label_now: String,
+    #[prop(default = 200.0)] height: f64,
+    /// Примечание сразу под столбцами: «Последний столбец — неполный месяц…».
+    #[prop(optional, into)] note: MaybeProp<String>,
+) -> impl IntoView {
     let root = NodeRef::<html::Div>::new();
     let width = use_width(root, 760.0);
     let (hover, set_hover) = signal(None::<usize>);
@@ -172,7 +179,8 @@ pub fn BarChart(#[prop(into)] points: Signal<Vec<Point>>, #[prop(into)] label_no
     const R: f64 = 8.0;
     const T: f64 = 8.0;
     const B: f64 = 24.0;
-    let max = Memo::new(move |_| points.with(|p| nice_max(p.iter().map(|x| x.value).fold(0.0, f64::max))));
+    let axis = Memo::new(move |_| points.with(|p| axis_steps(p.iter().map(|x| x.value).fold(0.0, f64::max))));
+    let max = Memo::new(move |_| { let (step, n) = axis.get(); step * n as f64 });
     let n = move || points.with(|p| p.len()).max(1);
     let band = move || (width.get() - L - R) / n() as f64;
     let bar_w = move || (band() - 2.0).clamp(2.0, 24.0);
@@ -189,10 +197,10 @@ pub fn BarChart(#[prop(into)] points: Signal<Vec<Point>>, #[prop(into)] label_no
         <div class="chart" node_ref=root>
             <svg viewBox=move || format!("0 0 {} {}", width.get(), height) height=height role="img" on:pointerleave=move |_| set_hover.set(None)>
                 <g class="chart__grid">
-                    {move || (0..=4).map(|k| { let v = max.get() * k as f64 / 4.0; view! { <line x1=L x2=move || width.get() - R y1=y(v) y2=y(v)/> } }).collect_view()}
+                    {move || { let (step, n) = axis.get(); (0..=n).map(|k| { let v = step * k as f64; view! { <line x1=L x2=move || width.get() - R y1=y(v) y2=y(v)/> } }).collect_view() }}
                 </g>
                 <g class="chart__axis">
-                    {move || (0..=4).map(|k| { let v = max.get() * k as f64 / 4.0; view! { <text x=L - 8.0 y=y(v) + 4.0 text-anchor="end">{fmt_value(v)}</text> } }).collect_view()}
+                    {move || { let (step, n) = axis.get(); (0..=n).map(|k| { let v = step * k as f64; view! { <text x=L - 8.0 y=y(v) + 4.0 text-anchor="end">{fmt_value(v)}</text> } }).collect_view() }}
                     {move || {
                         let every = (70.0 / band()).ceil().max(1.0) as usize;
                         points.get().into_iter().enumerate().filter(|(i, _)| i % every == 0).map(|(i, p)| view! { <text x=x(i) y=height - 6.0 text-anchor="middle">{p.label}</text> }).collect_view()
@@ -214,7 +222,23 @@ pub fn BarChart(#[prop(into)] points: Signal<Vec<Point>>, #[prop(into)] label_no
                     </div>
                 }
             }))}
+            {move || note.get().map(|n| view! { <p class="chart__note">{n}</p> })}
             <ChartTable points=points label_now=label_now label_before=String::new()/>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::axis_steps;
+
+    #[test]
+    fn axis_labels_are_whole_numbers() {
+        assert_eq!(axis_steps(0.0), (1.0, 4));
+        assert_eq!(axis_steps(10.0), (2.0, 5));
+        assert_eq!(axis_steps(15.0), (5.0, 3));
+        assert_eq!(axis_steps(59.0), (20.0, 3));
+        assert_eq!(axis_steps(100.0), (20.0, 5));
+        assert_eq!(axis_steps(101.0), (25.0, 5));
     }
 }

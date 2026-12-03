@@ -74,7 +74,7 @@ pub fn number(n: i64) -> String {
     let s = n.abs().to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push('\u{a0}');
         }
         out.push(c);
@@ -129,14 +129,29 @@ pub fn urgency(days: i64) -> Urgency {
 pub fn company_short(name: &str) -> String {
     let mut s = name.replace(['"', '«', '»', '“', '”'], " ");
     for form in ["ООО", "ОАО", "ЗАО", "АО", "МУП", "МП"] {
-        if let Some(rest) = s.trim_start().strip_prefix(form) {
-            if rest.starts_with(' ') || rest.is_empty() {
-                s = rest.to_string();
-                break;
-            }
+        if let Some(rest) = s.trim_start().strip_prefix(form)
+            && (rest.starts_with(' ') || rest.is_empty())
+        {
+            s = rest.to_string();
+            break;
         }
     }
     format!("«{}»", s.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// Адрес для строки списка, как в макетах: без «д.» и с тире в диапазоне домов.
+/// «ул. Кирова, д. 57-63» → «ул. Кирова, 57–63».
+pub fn address_short(address: &str) -> String {
+    let s = address.replace(", д. ", ", ").replace(", д.", ", ");
+    let chars: Vec<char> = s.chars().collect();
+    let digit_at = |i: Option<usize>| i.and_then(|i| chars.get(i)).is_some_and(char::is_ascii_digit);
+    chars.iter().enumerate().map(|(i, &c)| if c == '-' && digit_at(i.checked_sub(1)) && digit_at(Some(i + 1)) { '–' } else { c }).collect()
+}
+
+/// Строка «почему» для списков — короче, чем причина в карточке:
+/// «Норматив устранения — 1 сутки, с обращения прошло 28 дней» → «Норматив — 1 сутки, прошло 28 дней».
+pub fn brief_short(text: &str) -> String {
+    text.replace("Норматив устранения — ", "Норматив — ").replace(", с обращения прошло ", ", прошло ")
 }
 
 #[cfg(test)]
@@ -156,5 +171,7 @@ mod tests {
         let d = NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
         assert_eq!(date_with_weekday(d), "вторник, 17 ноября");
         assert_eq!(month_label("2026-11"), "ноя 2026");
+        assert_eq!(address_short("ул. Кирова, д. 57-63"), "ул. Кирова, 57–63");
+        assert_eq!(brief_short("Норматив устранения — 1 сутки, с обращения прошло 28 дней"), "Норматив — 1 сутки, прошло 28 дней");
     }
 }

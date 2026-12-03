@@ -11,6 +11,8 @@
 .reg-table { margin-top: 8px; overflow-x: auto; border-radius: 0 0 var(--radius) var(--radius); }
 .reg-sub { margin-top: 2px; color: var(--text-3); font-size: 12.5px; }
 .reg-table b { font-weight: 600; }
+/* столбцы чисел занимают столько, сколько нужно заголовку: числа стоят рядом, а не по всей ширине */
+.reg-table th.r { width: 1%; padding-left: 28px; }
 
 /* строка целиком ведёт в карточку: ссылка первого столбца растянута на всю строку */
 .reg-table--go tbody tr { position: relative; }
@@ -49,7 +51,8 @@
 .reg-text { margin-top: 6px; color: var(--text-2); font-size: 12.5px; }
 .reg-note { margin-top: 10px; color: var(--text-3); font-size: 12.5px; }
 h3 + .reg-text { margin-top: 0; }
-.reg-kv { margin-top: 0; }
+.reg-kv { align-items: baseline; }
+h3 + .reg-kv { margin-top: 0; }
 .reg-ext { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); }
 .reg-ext:hover { color: var(--accent-hover); }
 .reg-score { display: flex; align-items: center; gap: 10px; }

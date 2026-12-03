@@ -1,5 +1,5 @@
 /* Экран «Выезды»: список в порядке объезда слева, карта справа. Цвета и размеры — из tokens.css. */
-.visits { display: grid; grid-template-columns: minmax(340px, 480px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.visits { display: grid; grid-template-columns: minmax(340px, 500px) minmax(0, 1fr); gap: 16px; align-items: start; }
 .visits__date { width: auto; }
 
 /* Строка списка: номер тот же, что на метке карты; справа — номер предписания или ссылка на обращение.
@@ -13,13 +13,18 @@
 .visit__ref a:hover { color: var(--accent-hover); }
 /* Пояснение переносится целыми частями; точка-разделитель остаётся в конце строки, а не открывает следующую. */
 .visit__meta { grid-column: 2 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; color: var(--text-3); font-size: 12.5px; }
-.visit__meta > :not(:last-child)::after { content: "·"; margin-left: 6px; }
+.visit__meta > :not(:last-child)::after { content: "·"; margin-left: 6px; color: var(--text-3); }
+/* Чей выезд — в области «Все»: всегда в начале пояснения и чуть заметнее остального. */
+.visit__who { color: var(--text-2); }
 
 /* Карта остаётся на виду, пока прокручивается длинный список. */
 .visits__side { position: sticky; top: calc(var(--topbar) + 16px); display: grid; gap: 12px; min-width: 0; }
 /* z-index запирает слои карты внутри блока: иначе они перекрывают верхнюю строку. */
 .visits .map { position: relative; z-index: 0; height: clamp(340px, calc(100vh - var(--topbar) - 230px), 640px); }
 .visits__nomap { display: grid; align-items: center; }
+/* Пока подложка загружается, блок карты пуст: говорим об этом словами. Скрытый блок (карта не получилась) не трогаем. */
+.visits .map:empty:not([hidden]) { display: grid; place-items: center; }
+.visits .map:empty:not([hidden])::before { content: "Карта загружается…"; color: var(--text-3); font-size: 13px; }
 .visits__under { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px 16px; }
 .visits__notes { flex: 1; min-width: 240px; display: grid; gap: 2px; color: var(--text-3); font-size: 12.5px; }
 

@@ -15,3 +15,9 @@ leptos = { version = "0.8", features = ["csr"] }
 leptos_router = "0.8"
 console_error_panic_hook = "0.1"
 inspector-web-ui = { path = "../web-ui" }
+inspector-web-home = { path = "../web-home" }
+inspector-web-team = { path = "../web-team" }
+inspector-web-registry = { path = "../web-registry" }
+inspector-web-queue = { path = "../web-queue" }
+inspector-web-appeal = { path = "../web-appeal" }
+inspector-web-visits = { path = "../web-visits" }

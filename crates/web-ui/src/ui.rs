@@ -39,8 +39,10 @@ pub fn SeverityChip(severity: u8, #[prop(into)] label: String) -> impl IntoView 
 
 /// Класс плашки срока по числу оставшихся дней.
 pub fn due_chip_class(days: i64) -> &'static str {
+    // сегодня и завтра — красная, как просроченные: отложить уже нельзя
     match format::urgency(days) {
         Urgency::Overdue => "chip chip--critical",
+        Urgency::Hot if days <= 1 => "chip chip--critical",
         Urgency::Hot => "chip chip--serious",
         Urgency::Soon => "chip chip--warning",
         Urgency::Calm => "chip",
@@ -65,6 +67,8 @@ pub fn Stat(
     #[prop(into)] label: String,
     #[prop(into)] value: Signal<String>,
     #[prop(optional, into)] aside: MaybeProp<String>,
+    /// Подсказка ко второму числу: «Во всём отделе».
+    #[prop(optional, into)] aside_title: String,
     #[prop(optional, into)] sub: MaybeProp<String>,
     #[prop(optional, into)] dot: MaybeProp<String>,
 ) -> impl IntoView {
@@ -73,7 +77,7 @@ pub fn Stat(
             <div class="stat__label">{move || dot.get().map(|d| view! { <span class=d></span> })}{label}</div>
             <div class="stat__row">
                 <span class="stat__value">{move || value.get()}</span>
-                {move || aside.get().map(|a| view! { <span class="stat__aside">{a}</span> })}
+                {move || aside.get().map(|a| view! { <span class="stat__aside" title=aside_title.clone()>{a}</span> })}
             </div>
             {move || sub.get().map(|s| view! { <div class="stat__sub">{s}</div> })}
         </div>
@@ -180,7 +184,12 @@ pub fn Field(#[prop(into)] label: String, #[prop(optional, into)] hint: String, 
 }
 
 /// Положить текст в буфер обмена. Возвращает `false`, если браузер не дал.
+/// Буфер доступен только на https и на localhost: на обычном http его нет вовсе, и это не должно ронять экран.
 pub async fn copy_to_clipboard(text: &str) -> bool {
-    let clipboard = window().navigator().clipboard();
-    wasm_bindgen_futures::JsFuture::from(clipboard.write_text(text)).await.is_ok()
+    let navigator = window().navigator();
+    let has_clipboard = js_sys::Reflect::get(&navigator, &wasm_bindgen::JsValue::from_str("clipboard")).map(|v| v.is_object()).unwrap_or(false);
+    if !has_clipboard {
+        return false;
+    }
+    wasm_bindgen_futures::JsFuture::from(navigator.clipboard().write_text(text)).await.is_ok()
 }

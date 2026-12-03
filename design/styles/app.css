@@ -26,7 +26,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .app { display: grid; grid-template-columns: var(--rail) 1fr; min-height: 100vh; }
 .rail {
   position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; align-items: center; gap: 4px;
-  padding: 10px 0 12px; border-right: 1px solid var(--border);
+  padding: 10px 0 12px; border-right: 1px solid var(--border); z-index: 6; /* меню «Кто работает» должно лежать поверх содержимого экрана */
 }
 .rail__logo { width: 32px; height: 32px; border-radius: 8px; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; margin-bottom: 10px; }
 .rail__item {
@@ -384,3 +384,4 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, 0.5); }
 .menu--scroll { max-height: 60vh; overflow-y: auto; }
 .crumbs a:hover { color: var(--text); }
 .rail .menu { min-width: 180px; }
+.chart__note { margin-top: 8px; color: var(--text-3); font-size: 12.5px; }
