@@ -44,6 +44,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 
 EVENT_TYPES = {
     "uk_request_sent": "Запрос в УК отправлен",
+    "uk_letter_sent": "В УК направлено информационное письмо",
     "uk_answered": "УК ответила",
     "citizen_answered": "Ответ заявителю отправлен",
     "knm_planned": "Назначено контрольное мероприятие",

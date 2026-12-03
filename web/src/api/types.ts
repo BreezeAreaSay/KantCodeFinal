@@ -1,7 +1,7 @@
 // Типы ответов сервера. Источник истины — api/main.py; описание запросов — docs/api.md.
 
 export type Severity = 0 | 1 | 2 | 3;
-export type UkStatus = "нет запроса" | "ждём ответ" | "ответа нет, срок вышел" | "устранено" | "не устранено";
+export type UkStatus = "нет запроса" | "письмо направлено" | "ждём ответ" | "ответа нет, срок вышел" | "устранено" | "не устранено";
 export type CitizenStatus = "нет ответа" | "промежуточный ответ" | "итоговый ответ";
 
 export interface Reason { code: string; text: string; points: number }
@@ -206,7 +206,7 @@ export interface Draft {
 }
 
 export type EventType =
-  | "uk_request_sent" | "uk_answered" | "citizen_answered" | "knm_planned"
+  | "uk_request_sent" | "uk_letter_sent" | "uk_answered" | "citizen_answered" | "knm_planned"
   | "priority_adjusted" | "problem_changed" | "assigned" | "closed";
 export interface NewEventBody { type: EventType; payload?: Record<string, unknown>; author?: number }
 

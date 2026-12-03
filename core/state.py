@@ -57,6 +57,9 @@ def recompute(conn, appeal_ids=None, today: date = None, types: ProblemTypes = N
             p = e["payload"] or {}
             if e["type"] == "uk_request_sent":
                 uk_status, uk_due = "ждём ответ", e["due_date"]
+            elif e["type"] == "uk_letter_sent":
+                if uk_status == "нет запроса":
+                    uk_status = "письмо направлено"
             elif e["type"] == "uk_answered":
                 uk_status, uk_due = ("устранено" if p.get("fixed") else "не устранено"), None
             elif e["type"] == "citizen_answered":
