@@ -102,6 +102,7 @@ fn router(app: AppState) -> Router {
         .route("/api/load/suggest", get(load::load_suggest))
         .route("/api/load/apply", post(load::load_apply))
         .route("/api/management/stats", get(management::stats))
+        .route("/api/management/districts", get(management::districts))
         .route("/api/management/appeals", get(management::appeals))
         .route_layer(from_fn_with_state(app.clone(), auth::authorize))
         .route("/api/auth/session", get(auth::session))

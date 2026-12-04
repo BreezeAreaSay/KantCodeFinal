@@ -723,3 +723,14 @@ fn other_queries() {
     check_query(&SearchQuery::default(), "");
     check_query(&ImportQuery { filename: "new.csv".into() }, "filename=new.csv");
 }
+
+#[test]
+fn management_districts() {
+    let answer: DistrictsResponse = assert_roundtrip(json!({
+        "today": "2026-11-17", "unknown_year": 199,
+        "districts": [{"code": "27510", "name": "Зеленоградский", "full_name": "Зеленоградский муниципальный округ",
+            "population": 39621, "year": 1558, "open": 13, "urgent": 1, "total": 3541,
+            "inspectors": [{"id": 3, "open": 2}, {"id": 8, "open": 2}]}]}));
+    assert_eq!(answer.districts[0].inspectors[1], DistrictInspector { id: 8, open: 2 });
+    assert!(serde_json::from_value::<DistrictsResponse>(json!({"today": "2026-11-17", "districts": []})).is_err());
+}

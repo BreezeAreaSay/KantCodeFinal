@@ -1,5 +1,6 @@
 //! Точка входа интерфейса: общее состояние, оболочка и адреса экранов.
 mod auth;
+mod district_shapes;
 mod management;
 
 use dto::{Account, Role, Session};

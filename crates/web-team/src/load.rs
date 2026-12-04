@@ -148,8 +148,32 @@ fn InspectorAppeals(id: InspectorId) -> impl IntoView {
 
 #[component]
 pub fn LoadPage() -> impl IntoView {
-    let app = use_app();
     set_crumbs(|| vec![Crumb::here("Нагрузка")]);
+    view! {
+        <main class="page">
+            <div class="page__head">
+                <div>
+                    <h1 class="page__title">"Нагрузка"</h1>
+                    <p class="page__sub">"Кто сколько ведёт и что можно передать, чтобы сроки не горели"</p>
+                </div>
+            </div>
+            <LoadPanel/>
+        </main>
+    }
+}
+
+/// Выбранный на карте округ: его название и сколько открытых обращений округа у каждого специалиста.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadFocus {
+    pub district: String,
+    pub open: Vec<(InspectorId, i64)>,
+}
+
+/// Плитки нагрузки, предложение передачи и таблица специалистов. С `focus` строки показывают, кто ведёт
+/// обращения выбранного округа, а у кого их там нет — приглушены.
+#[component]
+pub fn LoadPanel(#[prop(into, optional)] focus: Signal<Option<LoadFocus>>) -> impl IntoView {
+    let app = use_app();
     let load = use_query(|| (), |_| async { api::get::<LoadResponse>("/api/load").await });
     let suggest = use_query(|| (), |_| async { api::get::<LoadSuggestion>("/api/load/suggest").await });
     let limit = Memo::new(move |_| suggest.data.with(|s| s.as_ref().map(|s| s.limit)));
@@ -176,14 +200,6 @@ pub fn LoadPage() -> impl IntoView {
     let transfer_label = move || if apply.busy.get() { "Передаём…" } else { "Передать" };
 
     view! {
-        <main class="page">
-            <div class="page__head">
-                <div>
-                    <h1 class="page__title">"Нагрузка"</h1>
-                    <p class="page__sub">"Кто сколько ведёт и что можно передать, чтобы сроки не горели"</p>
-                </div>
-            </div>
-
             {move || match (load.data.get(), load.error.get()) {
                 (Some(data), _) => match summarize(&data.inspectors) {
                     Some(s) => {
@@ -268,7 +284,13 @@ pub fn LoadPage() -> impl IntoView {
                 let scale = scale_max(list.first().map(|i| i.open).unwrap_or(0));
                 view! {
                     <section class="card" style="margin-top:16px" class:is-stale=move || load.loading.get()>
-                        <div class="card__head"><h2 class="card__title">"Специалисты"</h2><span class="card__note">"черта на полосе — среднее по отделу"</span></div>
+                        <div class="card__head">
+                            <h2 class="card__title">"Специалисты"</h2>
+                            <span class="card__note">{move || match focus.get() {
+                                Some(f) => format!("черта на полосе — среднее по отделу · цифра у имени — открытые в округе «{}»", f.district),
+                                None => "черта на полосе — среднее по отделу".to_string(),
+                            }}</span>
+                        </div>
                         <div class="card__body">
                             <div class="load">
                                 <div class="load__h">"Специалист"</div><div class="load__h">"В работе"</div><div class="load__h r"></div>
@@ -277,13 +299,18 @@ pub fn LoadPage() -> impl IntoView {
                                     let id = i.id;
                                     let is_open = move || opened.get() == Some(id);
                                     let visits_class = if i.visits_7d > 0 { "r secondary" } else { "r muted" };
+                                    let in_focus = move || focus.with(|f| f.as_ref().map(|f| f.open.iter().find(|(who, _)| *who == id).map_or(0, |(_, n)| *n)));
                                     view! {
                                         // щелчок ловит вся строка; кнопка в первой ячейке — чтобы строка раскрывалась с клавиатуры
-                                        <div class="load__row" on:click=move |_| opened.update(|o| *o = if *o == Some(id) { None } else { Some(id) })>
+                                        <div class="load__row" class:is-dim=move || in_focus() == Some(0)
+                                            on:click=move |_| opened.update(|o| *o = if *o == Some(id) { None } else { Some(id) })>
                                             <button class="load__name" aria-expanded=move || is_open().to_string() title="Показать обращения специалиста">
                                                 <Icon name="chevron-right" class="icon--s"/>
                                                 <b>{i.name.clone()}</b>
                                                 {move || (app.inspector.get() == id).then(|| view! { <span class="chip chip--outline you">"вы"</span> })}
+                                                {move || in_focus().filter(|n| *n > 0).map(|n| view! {
+                                                    <span class="load__focus" title=format!("В выбранном округе: {}", format::count(n, format::APPEALS))>{format::number(n)}</span>
+                                                })}
                                             </button>
                                             <MeterBar value=i.open as f64 max=scale tick=average serious=is_over(&i, limit)/>
                                             <div class="r"><b>{format::number(i.open)}</b></div>
@@ -311,6 +338,5 @@ pub fn LoadPage() -> impl IntoView {
                 {move || apply.error.get().map(|e| view! { <ErrorBox message=e/> })}
                 {move || suggest.data.get().map(|s| moves_table(app, s.moves))}
             </Modal>
-        </main>
     }
 }
