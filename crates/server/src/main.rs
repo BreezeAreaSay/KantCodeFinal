@@ -339,8 +339,11 @@ async fn run(args: &[String]) -> Result<(), String> {
             let app = app(1)?;
             let mut client = app.pool.get().await.map_err(|e| format!("нет соединения с базой: {e}"))?;
             let tx = client.transaction().await.map_err(|e| e.to_string())?;
-            let done = stages::distribute(&tx, !has("--dry-run"), has("--force")).await.map_err(|e| e.detail)?;
-            tx.commit().await.map_err(|e| e.to_string())?;
+            let done = stages::distribute(&tx, &app, has("--force")).await.map_err(|e| e.detail)?;
+            // пробный запуск считает так же, но не фиксирует транзакцию
+            if !has("--dry-run") {
+                tx.commit().await.map_err(|e| e.to_string())?;
+            }
             match done {
                 Some(s) => println!(
                     "{}открытых обращений {}: у инспектора {} (уже были действия, предписание или КНМ) и ещё {} (каждое пятое по приоритету), у администратора {}",
@@ -356,9 +359,11 @@ async fn run(args: &[String]) -> Result<(), String> {
             let mut client = app.pool.get().await.map_err(|e| format!("нет соединения с базой: {e}"))?;
             let tx = client.transaction().await.map_err(|e| e.to_string())?;
             stages::ensure_column(&tx).await.map_err(|e| e.detail)?;
+            // демо выбирает обращения по приоритету, а он зависит от этапа: начинаем с одинакового состояния
+            stages::reset(&tx, &app).await.map_err(|e| e.detail)?;
             let done = demo::seed(&tx, &app).await?;
             // после демо-действий обращения с действиями инспектора переходят к нему, остальные — к администратору
-            let staged = stages::distribute(&tx, true, true).await.map_err(|e| e.detail)?;
+            let staged = stages::distribute(&tx, &app, true).await.map_err(|e| e.detail)?;
             let inbox = demo::seed_inbox(&tx, &app).await?;
             tx.commit().await.map_err(|e| e.to_string())?;
             println!(
