@@ -9,7 +9,8 @@
 //! - из остальных открытых у инспектора остаётся каждое пятое по приоритету (по обращениям каждого инспектора), чтобы
 //!   «Мой день» не опустел и в нём остались срочные; все прочие — у администратора.
 //!
-//! Действия самого администратора (в журнале у них нет автора) под «инспектор уже действовал» не попадают.
+//! Действия самого администратора (в журнале у них нет автора) под «инспектор уже действовал» не попадают, кроме
+//! передачи инспектору (`handed_over`): переданное остаётся у инспектора и после `--force`.
 
 use deadpool_postgres::GenericClient;
 
@@ -80,7 +81,8 @@ pub async fn distribute(db: &impl GenericClient, apply: bool, force: bool) -> Ap
         "select a.id, a.assignee, coalesce(s.score, 0) as score,
                 (s.knm_date is not null
                  or exists (select 1 from events e where e.appeal_id = a.id and e.author is not null
-                               and e.type in ('uk_request_sent', 'uk_letter_sent', 'uk_answered', 'citizen_answered', 'knm_planned'))
+                               and e.type in ('uk_request_sent', 'uk_letter_sent', 'uk_answered', 'citizen_answered', 'knm_planned', 'reopened'))
+                 or exists (select 1 from events e where e.appeal_id = a.id and e.type = 'handed_over')
                  or exists (select 1 from prescriptions p where p.house_id = a.house_id and p.status = any($1))) as acted
            from appeals a left join appeal_state s on s.appeal_id = a.id
           where a.is_open order by a.id",
