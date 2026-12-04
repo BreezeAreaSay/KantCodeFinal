@@ -155,8 +155,11 @@ pub async fn authorize(State(app): State<AppState>, mut request: Request, next: 
     let account = current(&app, request.headers()).await?.ok_or_else(unauthenticated)?;
     let path = request.uri().path();
     let reading = matches!(*request.method(), Method::GET | Method::HEAD);
-    let allowed = if path.starts_with("/api/load") || path.starts_with("/api/management") {
+    let allowed = if path.starts_with("/api/load") || path.starts_with("/api/management") || path.starts_with("/api/inbox") {
         account.role == Role::Manager
+    } else if path.ends_with("/draft") {
+        // черновик письма ничего не сохраняет: он нужен и администратору во «Входящих»
+        true
     } else {
         reading || account.role == Role::Inspector
     };

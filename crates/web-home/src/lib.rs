@@ -157,7 +157,7 @@ fn week_strip(week: &[WeekDay]) -> impl IntoView + use<> {
         <div class="plan__foot">
             <span class="plan__foot-label">"Неделя"</span>
             {days}
-            <A href=routes::DEADLINES attr:class="plan__more">"Сроки →"</A>
+            <A href=routes::DEADLINES attr:class="plan__more">"Календарь →"</A>
         </div>
     }
 }

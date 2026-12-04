@@ -1,7 +1,6 @@
 //! Окна коротких действий: ответ УК, проверка, приоритет, тип проблемы, передача, закрытие.
 //! Окно одно, поля — по действию. В каждом одна главная кнопка и «Отмена».
 use chrono::{Duration, NaiveDate};
-use inspector_domain::letters::add_workdays;
 use dto::{AppealDetail, CitizenStatus, EventType, NewEventBody, UkStatus};
 use inspector_web_ui::prelude::*;
 use serde_json::{Value, json};
@@ -127,8 +126,9 @@ pub(crate) fn ActionWindow() -> impl IntoView {
                     let url = format!("/api/visits/free-days?inspector={who}&from={from}&to={to}");
                     match api::get::<serde_json::Value>(&url).await {
                         Ok(data) => {
-                            let full = |d: NaiveDate| data["days"].as_array().is_some_and(|days| days.iter().any(|v| v["date"].as_str() == Some(&d.to_string()) && v["full"].as_bool() == Some(true)));
-                            if let Some(first) = (0..731).scan(today, |day, _| { *day = add_workdays(*day, 1); Some(*day) }).take_while(|d| *d <= to).find(|d| !full(*d)) { nearest.set(Some(first)); date.set(first.to_string()); }
+                            // ближайший свободный рабочий день считает сервер: календарь праздников есть только у него
+                            let first = data["nearest"].as_str().and_then(|d| d.parse::<NaiveDate>().ok());
+                            if let Some(first) = first { nearest.set(Some(first)); date.set(first.to_string()); }
                             availability.set(Some(data));
                         }
                         Err(e) => availability_error.set(Some(e.message)),

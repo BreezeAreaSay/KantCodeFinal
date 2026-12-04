@@ -37,7 +37,9 @@ pub async fn record_event(
 ) -> ApiResult<()> {
     let mut due = None;
     match kind {
-        EventType::UkRequestSent => due = Some(add_workdays(today, app.types.cfg().uk_answer_days)),
+        EventType::UkRequestSent | EventType::OmsuRequestSent => {
+            due = Some(add_workdays(today, app.types.cfg().uk_answer_days));
+        }
         EventType::KnmPlanned => {
             let row = db::one(db, "select a.assignee, s.knm_date from appeals a left join appeal_state s on s.appeal_id = a.id where a.id = $1 for update of a", &[&appeal_id]).await?;
             let old: Option<NaiveDate> = row.try_get("knm_date")?;
@@ -67,16 +69,31 @@ pub async fn record_event(
             let row = db::one(db, "select a.assignee, s.knm_date from appeals a left join appeal_state s on s.appeal_id = a.id where a.id = $1 for update of a", &[&appeal_id]).await?;
             let old_inspector: Option<InspectorId> = row.try_get("assignee")?;
             let date: Option<NaiveDate> = row.try_get("knm_date")?;
-            if old_inspector != Some(inspector) {
-                if let Some(date) = date.filter(|date| *date >= today) {
-                    if date <= today + chrono::Duration::days(1) { return Err(ApiError::bad_request("Проверка на сегодня или завтра зафиксирована: передать её другому инспектору нельзя.")); }
-                    lock_visit_day(db, inspector, date).await?;
-                    if crate::visits::visit_count(db, inspector, date, Some(appeal_id)).await? >= 3 { return Err(ApiError::bad_request("У выбранного инспектора на день проверки уже три выезда.")); }
+            if old_inspector != Some(inspector)
+                && let Some(date) = date.filter(|date| *date >= today)
+            {
+                if date <= today + chrono::Duration::days(1) {
+                    return Err(ApiError::bad_request("Проверка на сегодня или завтра зафиксирована: передать её другому инспектору нельзя."));
+                }
+                lock_visit_day(db, inspector, date).await?;
+                if crate::visits::visit_count(db, inspector, date, Some(appeal_id)).await? >= 3 {
+                    return Err(ApiError::bad_request("У выбранного инспектора на день проверки уже три выезда."));
                 }
             }
             db::exec(
                 db,
                 "update appeals set assignee = $1 where id = $2",
+                &[&inspector, &appeal_id],
+            )
+            .await?;
+        }
+        EventType::HandedOver => {
+            let inspector = inspector_of(payload).ok_or_else(|| {
+                ApiError::bad_request("Для передачи инспектору нужен номер специалиста: payload.inspector")
+            })?;
+            db::exec(
+                db,
+                "update appeals set assignee = $1, stage = 'inspector' where id = $2",
                 &[&inspector, &appeal_id],
             )
             .await?;
@@ -104,13 +121,14 @@ pub async fn record_event(
         EventType::Reopened => {
             db::exec(
                 db,
-                "update appeals set is_open = true, closed_at = null where id = $1",
+                "update appeals set is_open = true, closed_at = null, stage = 'inspector' where id = $1",
                 &[&appeal_id],
             )
             .await?;
         }
         EventType::UkLetterSent
         | EventType::UkAnswered
+        | EventType::AnswerReceived
         | EventType::CitizenAnswered
         | EventType::PriorityAdjusted => {}
     }
@@ -140,23 +158,6 @@ fn validate_knm(today: NaiveDate, old: Option<NaiveDate>, new: NaiveDate) -> Api
     }
     if new <= today { return Err(ApiError::bad_request("Дату проверки можно назначить не раньше завтрашнего дня.")); }
     Ok(())
-}
-
-#[cfg(test)]
-mod visit_rules_tests {
-    use super::*;
-    #[test]
-    fn dates_and_rescheduling() {
-        let t = NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
-        let d = |n| t + chrono::Duration::days(n);
-        assert!(validate_knm(t, None, d(0)).is_err());
-        assert!(validate_knm(t, None, d(1)).is_ok());
-        assert!(validate_knm(t, Some(d(0)), d(3)).is_err());
-        assert!(validate_knm(t, Some(d(1)), d(3)).is_err());
-        assert!(validate_knm(t, Some(d(2)), d(3)).is_ok());
-        assert!(validate_capacity(2).is_ok());
-        assert!(validate_capacity(3).is_err());
-    }
 }
 
 /// Тело запроса: вид действия проверяется отдельно — у неизвестного свой текст ошибки и код 400.
@@ -213,4 +214,21 @@ pub async fn add_event(
     let detail = appeal_detail(&tx, &app, appeal_id).await?;
     tx.commit().await?;
     Ok(Json(detail))
+}
+
+#[cfg(test)]
+mod visit_rules_tests {
+    use super::*;
+    #[test]
+    fn dates_and_rescheduling() {
+        let t = NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+        let d = |n| t + chrono::Duration::days(n);
+        assert!(validate_knm(t, None, d(0)).is_err());
+        assert!(validate_knm(t, None, d(1)).is_ok());
+        assert!(validate_knm(t, Some(d(0)), d(3)).is_err());
+        assert!(validate_knm(t, Some(d(1)), d(3)).is_err());
+        assert!(validate_knm(t, Some(d(2)), d(3)).is_ok());
+        assert!(validate_capacity(2).is_ok());
+        assert!(validate_capacity(3).is_err());
+    }
 }

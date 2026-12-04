@@ -56,7 +56,7 @@ pub async fn visits_of(
         });
     }
     const KNM: &str = "select a.id, a.subsubject, a.assignee, s.severity, h.id as house_id, coalesce(h.address, a.address) as address, h.lat, h.lon from appeal_state s join appeals a on a.id = s.appeal_id
-        left join houses h on h.id = a.house_id where s.knm_date = $1 ";
+        left join houses h on h.id = a.house_id where a.stage = 'inspector' and s.knm_date = $1 ";
     let knm = match &inspector {
         Some(i) => db::rows(db, &format!("{KNM}and a.assignee = $2"), &[&day, i]).await?,
         None => db::rows(db, KNM, &[&day]).await?,
@@ -167,6 +167,20 @@ pub async fn free_days(State(app): State<AppState>, q: Query) -> ApiResult<Json<
     let db = app.pool.get().await?;
     let rows = db::rows(&db, "select day, count(*)::bigint as n from (select s.knm_date as day from appeal_state s join appeals a on a.id = s.appeal_id where a.assignee = $1 and s.knm_date between $2 and $3 union all select p.check_date from prescriptions p where p.inspector = $1 and p.check_date between $2 and $3 and p.status in ('действует', 'срок истёк, проверка не проведена')) v group by day order by day", &[&inspector, &from, &to]).await?;
     let mut days = Vec::new();
-    for row in rows { let day: NaiveDate = row.try_get("day")?; let count: i64 = row.try_get("n")?; days.push(serde_json::json!({"date": day, "count": count, "full": count >= 3})); }
-    Ok(Json(serde_json::json!({"inspector": inspector, "from": from, "to": to, "days": days})))
+    let mut full = std::collections::HashSet::new();
+    for row in rows {
+        let day: NaiveDate = row.try_get("day")?;
+        let count: i64 = row.try_get("n")?;
+        if count >= 3 { full.insert(day); }
+        days.push(serde_json::json!({"date": day, "count": count, "full": count >= 3}));
+    }
+    // ближайший свободный рабочий день по производственному календарю: интерфейс не читает календарь сам,
+    // файла `config/holidays.json` в браузере нет
+    let mut nearest = None;
+    let mut day = inspector_domain::letters::add_workdays(from.pred_opt().unwrap_or(from), 1);
+    while day <= to {
+        if !full.contains(&day) { nearest = Some(day); break; }
+        day = inspector_domain::letters::add_workdays(day, 1);
+    }
+    Ok(Json(serde_json::json!({"inspector": inspector, "from": from, "to": to, "days": days, "nearest": nearest})))
 }

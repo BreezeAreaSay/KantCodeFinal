@@ -117,7 +117,7 @@ fn appeal_json() -> Value {
     json!({
         "id": 45062, "received": "2026-10-20", "source": "ПОС", "subject": "Многоквартирные дома", "topic": "Отопление",
         "address": "ул. Киевская, д. 103", "apartment": "12", "applicant": "Иванов Иван Иванович",
-        "description": "Нет отопления в подъезде, телефоны УК не отвечают.", "answer": null, "is_open": true, "assignee": 11,
+        "description": "Нет отопления в подъезде, телефоны УК не отвечают.", "answer": null, "is_open": true, "assignee": 11, "stage": "inspector",
         "problem": {"code": "no_heating", "label": "Нет отопления", "severity": 3, "norm_days": 1, "norm_text": "не более суток",
                     "norm_verified": true, "norm_source": "Постановление Правительства № 354", "apartment": true, "matched_by": "сохранено",
                     "matched_fragment": "", "determined_by": "модель", "about": "отсутствия отопления в подъезде"},
@@ -149,7 +149,7 @@ fn appeal_json() -> Value {
 fn appeal_closed_json() -> Value {
     json!({
         "id": 17, "received": "2023-01-09", "source": "ПОС", "subject": null, "topic": null, "address": null, "apartment": null,
-        "applicant": null, "description": "Не вывозят мусор.", "answer": "Вывоз мусора восстановлен.", "is_open": false, "assignee": null,
+        "applicant": null, "description": "Не вывозят мусор.", "answer": "Вывоз мусора восстановлен.", "is_open": false, "assignee": null, "stage": "inspector",
         "problem": {"code": "topic", "label": "Иное", "severity": 1, "norm_days": null, "norm_text": "", "norm_verified": false,
                     "norm_source": "", "apartment": false, "matched_by": "тема", "matched_fragment": "", "determined_by": null, "about": null},
         "state": null, "hints": [], "events": [], "house": null, "house_timeline": [], "related_open": [], "next_step": null
@@ -191,11 +191,14 @@ macro_rules! check_enum {
 fn enums_keep_wire_values() {
     check_enum!(UkStatus, ["нет запроса", "письмо направлено", "ждём ответ", "ответа нет, срок вышел", "устранено", "не устранено"]);
     check_enum!(CitizenStatus, ["нет ответа", "промежуточный ответ", "итоговый ответ"]);
-    check_enum!(DeadlineKind, ["ответ заявителю", "ответ УК", "организовать проверку", "контрольное мероприятие", "срок предписания", "проверка предписания"]);
     check_enum!(VisitKind, ["проверка предписания", "контрольное мероприятие"]);
     check_enum!(TimelineKind, ["обращение", "действие", "дело", "предписание"]);
     check_enum!(EventType, ["uk_request_sent", "uk_letter_sent", "uk_answered", "citizen_answered", "knm_planned",
-                            "priority_adjusted", "problem_changed", "assigned", "closed", "reopened"]);
+                            "priority_adjusted", "problem_changed", "assigned", "closed", "reopened", "omsu_request_sent", "answer_received",
+                            "handed_over"]);
+    check_enum!(InboxPhase, ["new", "waiting", "answered", "overdue"]);
+    check_enum!(EvidenceKind, ["photo", "act", "none"]);
+    check_enum!(InboxParty, ["uk", "omsu"]);
     check_enum!(DraftKind, ["uk_request", "info_letter", "citizen_answer"]);
     check_enum!(CitizenAnswerKind, ["uk_letter_sent", "knm_planned", "prescription_active"]);
     check_enum!(BriefKind, ["state", "flag", "reason"]);
@@ -726,7 +729,7 @@ fn other_queries() {
     check_query(&CompanySearchQuery { search: "3906".into(), limit: None }, "search=3906");
     check_query(&HotHousesQuery { limit: Some(30) }, "limit=30");
     check_query(&HotHousesQuery::default(), "");
-    check_query(&DeadlinesQuery { days: Some(14), assignee: Some(8), limit: None }, "days=14&assignee=8");
+    check_query(&DeadlinesQuery { days: Some(14), assignee: Some(8), limit: None, ..Default::default() }, "days=14&assignee=8");
     check_query(&DeadlinesQuery::default(), "");
     check_query(
         &VisitsQuery { day: Some(date(2026, 11, 19)), inspector: Some(8), start_lat: Some(54.71), start_lon: Some(20.51), round_trip: None },
@@ -753,6 +756,21 @@ fn management_districts() {
 }
 
 #[test]
+fn unknown_deadline_kind_does_not_break_response() {
+    let expected = ["ответ заявителю", "ответ УК", "организовать проверку", "контрольное мероприятие", "срок предписания", "проверка предписания"];
+    assert_eq!(DeadlineKind::ALL.iter().map(|kind| kind.as_str()).collect::<Vec<_>>(), expected);
+    for &kind in DeadlineKind::ALL {
+        assert_eq!(serde_json::to_value(kind).unwrap(), json!(kind.as_str()));
+        assert_eq!(serde_json::from_value::<DeadlineKind>(json!(kind.as_str())).unwrap(), kind);
+        assert_eq!(kind.to_string(), kind.as_str());
+        assert_eq!(kind.as_str().parse::<DeadlineKind>().unwrap(), kind);
+    }
+    assert!("такого значения нет".parse::<DeadlineKind>().is_err());
+    let kind: DeadlineKind = serde_json::from_str("\"новый вид срока\"").unwrap();
+    assert_eq!(kind, DeadlineKind::Unknown);
+}
+
+#[test]
 fn management_cabinet() {
     let summary: DepartmentSummary = assert_roundtrip(json!({
         "today": "2026-11-17", "week_end": "2026-11-24", "in_work": 468, "waiting_uk": 40, "citizen_overdue": 12, "knm_week": 5, "prescriptions_week": 9}));
@@ -769,4 +787,26 @@ fn management_cabinet() {
             "violation": "Отопление", "deadline": "2026-11-10", "check_date": "2026-11-17", "status": "действует", "demo": true}],
         "knm": [{"appeal_id": 7, "date": "2026-11-20", "address": null, "problem": "Нет отопления"}]}));
     assert_eq!(detail.knm[0].date, date(2026, 11, 20));
+}
+
+#[test]
+fn inbox() {
+    let response: InboxResponse = assert_roundtrip(json!({
+        "today": "2026-11-17",
+        "districts": [{"code": "27507", "name": "Гурьевский", "count": 15}, {"code": "none", "name": "Округ не определён", "count": 1}],
+        "counts": {"new": 184, "waiting": 6, "answered": 5, "overdue": 4},
+        "items": [{
+            "id": 45617, "phase": "answered", "received": "2026-10-20", "reply_due": "2026-11-19", "days_left": 2, "severity": 1,
+            "problem": "Места общего пользования", "text": "Не убирают подъезд", "address": "ул. Киевская, д. 103",
+            "district": "27507", "district_name": "Гурьевский", "uk": {"inn": "3900000001", "name": "ООО \"Дом\""},
+            "uk_request": {"sent": "2026-11-13", "due": "2026-11-18"}, "omsu_request": null, "wait_due": null, "wait_days": null,
+            "answer": {"date": "2026-11-16", "from": "omsu", "evidence": "act", "note": ""}}]}));
+    assert_eq!(response.items[0].phase, InboxPhase::Answered);
+    assert_eq!(response.items[0].answer.as_ref().map(|a| (a.from, a.evidence)), Some((InboxParty::Omsu, EvidenceKind::Act)));
+    let options: HandoverOptions = assert_roundtrip(json!({
+        "district_name": "Гурьевский", "inspectors": [{"id": 18, "name": "Инспектор 18", "open": 11}], "default": 18, "fallback": false}));
+    assert_eq!(options.default, Some(18));
+    // тело передачи без номера инспектора означает «наименее загруженный»
+    let body: InboxHandoverBody = serde_json::from_value(json!({})).unwrap();
+    assert_eq!((body.inspector, body.note.as_str()), (None, ""));
 }

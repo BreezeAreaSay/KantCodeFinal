@@ -29,6 +29,13 @@ wire_enum! {
         Closed = "closed",
         /// Закрытое обращение возвращено в работу.
         Reopened = "reopened",
+        /// Запрос в администрацию муниципалитета отправлен: срок — три рабочих дня. В `payload`: `body`, `to_email`, `to_name`.
+        OmsuRequestSent = "omsu_request_sent",
+        /// Администратор получил ответ УК или администрации. В `payload`: `from` (`uk` или `omsu`), `evidence`
+        /// (`photo`, `act` или `none`), `note`.
+        AnswerReceived = "answer_received",
+        /// Администратор передал обращение инспектору. В `payload`: `inspector`, `reason` (`not_fixed` или `no_answer`).
+        HandedOver = "handed_over",
     }
 }
 
