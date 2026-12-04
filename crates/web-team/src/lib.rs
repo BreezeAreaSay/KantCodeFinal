@@ -3,4 +3,4 @@ mod deadlines;
 mod load;
 
 pub use deadlines::DeadlinesPage;
-pub use load::LoadPage;
+pub use load::{LoadFocus, LoadPage, LoadPanel};

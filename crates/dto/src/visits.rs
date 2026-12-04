@@ -42,6 +42,12 @@ pub struct VisitPoint {
     pub demo: Option<bool>,
     /// Номер специалиста, чей это выезд.
     pub inspector: Option<InspectorId>,
+    /// Очередь выезда: 1 — срочно (авария или угроза жизни), 2 — раньше остальных, 3 — обычный порядок.
+    #[serde(default = "ordinary")]
+    pub priority: u8,
+    /// Почему выезд стоит в своей очереди; у обычных выездов нет.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority_reason: Option<String>,
 }
 
 /// Ответ `GET /api/visits`.
@@ -60,6 +66,9 @@ pub struct VisitsResponse {
     pub start: Option<LatLon>,
     /// Точка старта не передана и не задана в настройках: сервер взял центр Калининграда. Вторая версия.
     pub start_default: bool,
+    /// Возвращаться ли в конце в точку старта (учтено в порядке и в `km_straight`).
+    #[serde(default = "yes")]
+    pub round_trip: bool,
     /// Пояснение: сколько домов без координат или почему порядок не посчитан.
     pub note: Option<String>,
 }
@@ -79,4 +88,34 @@ pub struct VisitsQuery {
     /// Долгота точки старта.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_lon: Option<f64>,
+    /// Вернуться ли в точку старта; по умолчанию да.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round_trip: Option<bool>,
+}
+
+fn ordinary() -> u8 {
+    3
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// `GET /api/geocode?q=`: место, откуда инспектор выезжает, по адресу.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    /// Адрес так, как его нашёл геокодер.
+    pub label: String,
+    /// Широта.
+    pub lat: f64,
+    /// Долгота.
+    pub lon: f64,
+}
+
+/// Параметры `GET /api/geocode`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GeocodeQuery {
+    /// Адрес, как его набрал инспектор.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub q: String,
 }

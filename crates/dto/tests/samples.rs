@@ -56,7 +56,11 @@ fn fill_missing(folder: &str, sample: &mut Value) -> usize {
         "queue" => fill_counts(sample.get_mut("counts")) + each(sample.get_mut("items"), fill_queue_item),
         "appeals" => fill(sample, "related_open", json!([])) + fill(sample, "next_step", Value::Null),
         "houses" => each(sample.get_mut("open_appeals"), fill_queue_item),
-        "visits" => fill(sample, "start_default", json!(false)),
+        "visits" => {
+            fill(sample, "start_default", json!(false))
+                + fill(sample, "round_trip", json!(true))
+                + each(sample.get_mut("points"), |p| fill(p, "priority", json!(3)))
+        }
         "load" => each(sample.get_mut("inspectors"), |row| fill(row, "knm", json!(0))),
         _ => 0,
     }

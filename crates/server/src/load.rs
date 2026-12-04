@@ -188,6 +188,7 @@ fn parse_body(body: &Body) -> ApiResult<LoadApplyBody> {
 /// `POST /api/load/apply`: передать обращения другим специалистам одной операцией.
 pub async fn load_apply(
     State(app): State<AppState>,
+    axum::Extension(account): axum::Extension<inspector_dto::Account>,
     body: Body,
 ) -> ApiResult<Json<LoadApplyResponse>> {
     let body = parse_body(&body)?;
@@ -221,9 +222,6 @@ pub async fn load_apply(
             return Err(ApiError::bad_request(format!("Специалиста № {} нет", m.to)));
         }
     }
-    if let Some(author) = body.author.filter(|a| !inspectors.contains(a)) {
-        return Err(ApiError::bad_request(format!("Специалиста № {author} нет")));
-    }
     for m in &body.moves {
         let house_id = appeals.get(&m.appeal_id).copied().flatten();
         record_event(
@@ -231,8 +229,8 @@ pub async fn load_apply(
             &app,
             (m.appeal_id, house_id),
             EventType::Assigned,
-            &json!({"inspector": m.to}),
-            body.author,
+            &json!({"inspector": m.to, "manager_login": account.login}),
+            None,
             today,
         )
         .await?;

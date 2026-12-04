@@ -5,7 +5,8 @@
 //   map.destroy();                                                 // убрать карту за собой
 //
 //   options: { yandexKey: строка или null, theme: "dark" | "light", onFail: функция — карту показать не удалось }
-//   scene:   { start: {lat, lon} или null, stops: [{lat, lon, n, label}], line: рисовать ли линию объезда }
+//   scene:   { start: {lat, lon} или null, stops: [{lat, lon, n, label, urgent}], line: рисовать ли линию объезда,
+//              round_trip: возвращается ли линия в точку старта }
 //
 // Подложка: с ключом — карта Яндекса (JavaScript API 3.0), без ключа или при любой её неудаче — Leaflet с OpenStreetMap.
 // Неудача Яндекса запоминается до перезагрузки страницы: на каждой перерисовке заново не пробуем.
@@ -18,9 +19,10 @@
   /** Масштаб, при котором город виден целиком. */
   var CITY_ZOOM = 12;
 
-  /** Круг объезда: от старта по точкам и обратно. Без старта — только точки. */
+  /** Путь объезда: от старта по точкам и, если нужно, обратно. Без старта — только точки. */
   function roundTrip(scene) {
-    return scene.start ? [scene.start].concat(scene.stops, [scene.start]) : scene.stops.slice();
+    if (!scene.start) return scene.stops.slice();
+    return [scene.start].concat(scene.stops, scene.round_trip === false ? [] : [scene.start]);
   }
 
   function hasLine(scene) {
@@ -103,7 +105,7 @@
           }).addTo(layer);
         }
         scene.stops.forEach(function (s) {
-          L.marker([s.lat, s.lon], { icon: pin(String(s.n), "pin"), title: s.label, keyboard: false }).addTo(layer);
+          L.marker([s.lat, s.lon], { icon: pin(String(s.n), s.urgent ? "pin pin--urgent" : "pin"), title: s.label, keyboard: false }).addTo(layer);
         });
         if (scene.stops.length > 0) {
           map.fitBounds(L.latLngBounds(path), { padding: FIT_PADDING, maxZoom: FIT_MAX_ZOOM, animate: false });
@@ -201,7 +203,7 @@
           add(new api.YMapMarker({ coordinates: toLngLat(scene.start), zIndex: 0 }, pin("Старт", "pin pin--start", "Точка старта")));
         }
         scene.stops.forEach(function (s) {
-          add(new api.YMapMarker({ coordinates: toLngLat(s), zIndex: 1 }, pin(String(s.n), "pin", s.label)));
+          add(new api.YMapMarker({ coordinates: toLngLat(s), zIndex: s.urgent ? 2 : 1 }, pin(String(s.n), s.urgent ? "pin pin--urgent" : "pin", s.label)));
         });
         map.setLocation(scene.stops.length > 0
           ? { bounds: paddedBounds(path) }

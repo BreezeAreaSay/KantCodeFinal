@@ -2,7 +2,7 @@
 # Установка и обновление на сервере Ubuntu или Debian одной командой. Запускать из папки проекта:
 #
 #   sudo deploy/install.sh                                   # сайт на http://адрес-сервера:8000
-#   sudo deploy/install.sh --domain hackathon.iampiligrim.space   # сайт за nginx на домене, порт 80
+#   sudo deploy/install.sh --domain hackathon.iampiligrim.space   # сайт на домене за nginx, с HTTPS
 #   sudo deploy/install.sh --reload                          # то же и база заново из выгрузки
 #
 # Перед первым запуском положите выгрузку организаторов в data/raw/ (appeals.parquet и «Жилищный надзор 2026.xlsx»)
@@ -10,7 +10,8 @@
 #
 # Что делает: ставит PostgreSQL и компилятор, заводит пользователя inspector, базу и пароль к ней, ставит Rust и trunk,
 # собирает сервер, загрузчик и интерфейс, загружает базу (если она пустая или задан --reload), ставит службу systemd
-# и, если задан --domain, nginx. Повторный запуск обновляет: пересобирает и перезапускает, данные не трогает.
+# и, если задан --domain, nginx и сертификат HTTPS от Let's Encrypt (домен уже должен указывать на этот сервер).
+# Повторный запуск обновляет: пересобирает и перезапускает, данные и HTTPS не трогает.
 set -euo pipefail
 
 DOMAIN=""
@@ -19,7 +20,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --domain) DOMAIN="${2:?после --domain нужен домен}"; shift 2 ;;
     --reload) RELOAD=1; shift ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "Неизвестный параметр: $1 (см. --help)" >&2; exit 2 ;;
   esac
 done
@@ -53,7 +54,8 @@ sudo -u "$APP_USER" test -r "$ROOT/Cargo.toml" \
   || { echo "Пользователю $APP_USER не видна папка $ROOT: склонируйте проект в /opt/inspector и запустите оттуда." >&2; exit 1; }
 
 step "Настройки .env"
-[ -f .env ] || cp .env.example .env
+NEW_ENV=0
+[ -f .env ] || { cp .env.example .env; NEW_ENV=1; }
 if [ -z "$(env_value DATABASE_URL)" ] || [[ "$(env_value DATABASE_URL)" == *54329* ]]; then
   PASS="$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')"
   set_env DATABASE_URL "postgresql://$APP_USER:$PASS@127.0.0.1:5432/$DB_NAME"
@@ -61,6 +63,11 @@ fi
 if [ -n "$DOMAIN" ]; then set_env HOST 127.0.0.1; else set_env HOST 0.0.0.0; fi
 [ -n "$(env_value PORT)" ] || set_env PORT 8000
 set_env WEB_DIST crates/web/dist
+# Вход: стенд показа работает с тестовыми аккаунтами. Без AUTH_DEMO=1 их нет и войти нельзя.
+# Явно заданный в старом .env AUTH_DEMO не трогаем.
+if [ "$NEW_ENV" = 1 ] || [ -z "$(env_value AUTH_DEMO)" ]; then set_env AUTH_DEMO 1; fi
+# Без домена сайт открывается по http: cookie входа без флага Secure, иначе браузер её не сохранит.
+if [ -n "$DOMAIN" ]; then set_env AUTH_LOCAL_HTTP 0; else set_env AUTH_LOCAL_HTTP 1; fi
 chown "$APP_USER": .env && chmod 600 .env
 
 step "База PostgreSQL"
@@ -105,10 +112,17 @@ systemctl daemon-reload
 systemctl enable inspector >/dev/null
 systemctl restart inspector
 
+CERT="/etc/letsencrypt/live/$DOMAIN/fullchain.pem"
 if [ -n "$DOMAIN" ]; then
   step "nginx для $DOMAIN"
-  sed "s|@DOMAIN@|$DOMAIN|g" deploy/nginx.conf > /etc/nginx/sites-available/inspector
-  ln -sf /etc/nginx/sites-available/inspector /etc/nginx/sites-enabled/inspector
+  SITE=/etc/nginx/sites-available/inspector
+  # certbot дописывает в эту настройку HTTPS: при обновлении её не перезаписываем, иначе HTTPS пропадёт
+  if [ -f "$CERT" ] && grep -q "managed by Certbot" "$SITE" 2>/dev/null; then
+    echo "Настройка nginx с HTTPS уже есть — не трогаю."
+  else
+    sed "s|@DOMAIN@|$DOMAIN|g" deploy/nginx.conf > "$SITE"
+  fi
+  ln -sf "$SITE" /etc/nginx/sites-enabled/inspector
   nginx -t -q && systemctl reload nginx
   URL="http://$DOMAIN"
 else
@@ -117,15 +131,24 @@ fi
 
 step "Проверка"
 for _ in $(seq 1 30); do curl -sf -o /dev/null "http://127.0.0.1:$(env_value PORT)/api/meta" && break; sleep 1; done
-if curl -sf -o /dev/null "http://127.0.0.1:$(env_value PORT)/api/meta"; then
-  echo "Готово: $URL"
-  if [ -n "$DOMAIN" ]; then
-    if ss -ltn | grep -q ':443 '; then
-      echo "Порт 443 уже занят другой программой, поэтому HTTPS через certbot здесь ставить нельзя: сайт работает по http."
+curl -sf -o /dev/null "http://127.0.0.1:$(env_value PORT)/api/meta" \
+  || { echo "Сервер не ответил. Журнал: journalctl -u inspector -n 50" >&2; exit 1; }
+
+if [ -n "$DOMAIN" ]; then
+  if [ -f "$CERT" ] && grep -q "managed by Certbot" "$SITE"; then
+    URL="https://$DOMAIN"
+  elif ss -ltnp | grep ':443 ' | grep -v nginx >/dev/null; then
+    echo "Порт 443 занят другой программой, поэтому HTTPS здесь не ставлю: сайт работает по http."
+  else
+    step "HTTPS для $DOMAIN"
+    apt-get install -y -qq certbot python3-certbot-nginx >/dev/null
+    # без вопросов: согласие с условиями Let's Encrypt, без почты; продлевать сертификат будет certbot.timer
+    if certbot --nginx -d "$DOMAIN" --redirect --agree-tos --register-unsafely-without-email -n; then
+      URL="https://$DOMAIN"
     else
-      echo "HTTPS: sudo apt install certbot python3-certbot-nginx && sudo certbot --nginx -d $DOMAIN"
+      echo "Сертификат получить не удалось. Проверьте, что $DOMAIN указывает на этот сервер (getent hosts $DOMAIN)"
+      echo "и что порты 80 и 443 открыты, и запустите скрипт ещё раз. Пока сайт работает по http."
     fi
   fi
-else
-  echo "Сервер не ответил. Журнал: journalctl -u inspector -n 50" >&2; exit 1
 fi
+echo "Готово: $URL"

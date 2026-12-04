@@ -32,5 +32,5 @@ pub use address::{House, HouseFit};
 pub use anonymize::{Found, Scrubbed};
 pub use letters::{CitizenAnswer, CitizenKind, Letter, LetterKind, Uk};
 pub use priority::{Prescription, Reason, Score, ScoreContext};
-pub use problems::{ConfigError, MatchedBy, Problem, ProblemType, ProblemTypes, Request};
+pub use problems::{Category, ConfigError, MatchedBy, Problem, ProblemType, ProblemTypes, Request};
 pub use route::Route;

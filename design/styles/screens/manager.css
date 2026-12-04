@@ -1,0 +1,63 @@
+/* Кабинет руководителя: карта округов, порядок округов, нагрузка специалистов. */
+
+/* шкала «на 10 тыс. жителей»: один синий, пять ступеней, проверена на контраст с карточкой.
+   На тёмной карточке больше — светлее, на светлой — темнее. */
+:root {
+  --dmap-0: #184f95; --dmap-1: #256abf; --dmap-2: #3987e5; --dmap-3: #6da7ec; --dmap-4: #9ec5f4;
+  --dmap-none: #232321; --dmap-hatch: #6f6e69; --dmap-label: #f0efec; --dmap-halo: rgba(13, 13, 13, 0.75);
+}
+:root[data-theme="light"] {
+  --dmap-0: #86b6ef; --dmap-1: #5598e7; --dmap-2: #2a78d6; --dmap-3: #1c5cab; --dmap-4: #104281;
+  --dmap-none: #f0efec; --dmap-hatch: #b0aea6; --dmap-label: #0b0b0b; --dmap-halo: rgba(252, 252, 251, 0.85);
+}
+
+.manager__grid { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(280px, 1fr); gap: 16px; align-items: start; margin-bottom: 16px; }
+.manager__switch { display: inline-flex; padding: 3px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); }
+.manager__switch .btn { border: 0; }
+.manager__switch .btn[aria-pressed="true"] { background: var(--surface-3); color: var(--text); }
+
+.dmap { position: relative; padding: 4px 16px 0; }
+.dmap svg { display: block; width: 100%; height: auto; }
+.dmap__d { stroke: var(--surface); stroke-width: 1.2; cursor: pointer; outline: none; transition: opacity .12s; }
+.dmap__d:hover, .dmap__d:focus-visible { stroke: var(--text); stroke-width: 1.8; }
+.dmap__d.is-selected { stroke: var(--text); stroke-width: 2.6; }
+.dmap.has-selection .dmap__d:not(.is-selected) { opacity: .55; }
+.dmap__d--0 { fill: var(--dmap-0); } .dmap__d--1 { fill: var(--dmap-1); } .dmap__d--2 { fill: var(--dmap-2); }
+.dmap__d--3 { fill: var(--dmap-3); } .dmap__d--4 { fill: var(--dmap-4); } .dmap__d--none { fill: url(#dmap-hatch); }
+.dmap__label { font-size: 11px; fill: var(--dmap-label); pointer-events: none; paint-order: stroke; stroke: var(--dmap-halo); stroke-width: 3px; stroke-linejoin: round; }
+
+.dmap__tip {
+  position: absolute; z-index: 2; pointer-events: none; min-width: 230px; padding: 10px 12px; border-radius: 8px;
+  background: var(--surface-2); box-shadow: var(--shadow-pop); font-size: 12.5px; transform: translate(14px, -50%);
+}
+.dmap__tip--left { transform: translate(calc(-100% - 14px), -50%); }
+.dmap__tip b { font-size: 13.5px; }
+.dmap__tip dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; margin: 6px 0 0; }
+.dmap__tip dt { color: var(--text-3); }
+.dmap__tip dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.dmap__tip p { margin: 6px 0 0; color: var(--text-3); }
+
+.dmap__legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 16px 14px; font-size: 12px; color: var(--text-2); }
+.dmap__legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.dmap__swatch { width: 22px; height: 10px; border-radius: 2px; }
+.dmap__swatch--none { background: repeating-linear-gradient(45deg, var(--dmap-none) 0 3px, var(--dmap-hatch) 3px 4.5px); }
+
+.drank { list-style: none; margin: 0; padding: 4px 8px 12px; max-height: 440px; overflow: auto; }
+.drank button { width: 100%; border: 0; background: none; cursor: pointer; text-align: left; font: inherit; display: grid; grid-template-columns: minmax(0, 1fr) 80px 48px; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 6px; color: var(--text); font-size: 13px; }
+.drank button:hover { background: var(--surface-2); }
+.drank button[aria-pressed="true"] { background: var(--accent-soft); }
+.drank__bar { height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+.drank__bar i { display: block; height: 100%; border-radius: 3px; background: var(--series-1); }
+.drank__value { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-2); }
+
+.manager__focus { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 16px 14px; font-size: 13px; color: var(--text-2); }
+
+/* нагрузка: кто ведёт обращения выбранного округа */
+.load__row.is-dim > * { opacity: .45; }
+.load__focus { margin-left: 8px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; display: inline-grid; place-items: center;
+  background: var(--accent-soft); color: var(--text); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 980px) {
+  .manager__grid { grid-template-columns: 1fr; }
+  .drank { max-height: none; }
+}

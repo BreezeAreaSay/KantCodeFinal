@@ -396,6 +396,7 @@ fn parse_body(body: &Body) -> ApiResult<NewAppealBody> {
 /// `POST /api/appeals`: новое обращение сразу получает тип проблемы, приоритет и место в очереди.
 pub async fn create_appeal(
     State(app): State<AppState>,
+    axum::Extension(account): axum::Extension<inspector_dto::Account>,
     body: Body,
 ) -> ApiResult<Json<AppealDetail>> {
     let body = parse_body(&body)?;
@@ -414,8 +415,7 @@ pub async fn create_appeal(
             applicant: body.applicant.as_deref(),
             topic: body.topic.as_deref(),
             source: body.source.as_deref().unwrap_or("ввод вручную"),
-            // без исполнителя в запросе обращение получает специалист № 1, как у прежнего сервера
-            assignee: Some(body.assignee.unwrap_or(1)),
+            assignee: account.inspector_id,
             received: None,
             subject: Some("Многоквартирные дома"),
             answer: None,

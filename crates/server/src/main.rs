@@ -7,22 +7,26 @@
 //! Сервер не хранит состояния между запросами: всё лежит в базе, поэтому его можно запускать в нескольких копиях.
 //! Описание запросов — docs/api.md, типы запросов и ответов — пакет `inspector-dto`.
 
-mod admin;
 mod app;
 mod appeal;
+mod auth;
 mod companies;
 mod db;
 mod deadlines;
+mod demo;
 mod error;
 mod events;
+mod geocode;
 mod houses;
 mod import;
 mod intake;
 mod letters;
 mod load;
+mod management;
 mod meta;
 mod overview;
 mod params;
+mod plan;
 mod queue;
 mod recompute;
 mod search;
@@ -36,11 +40,11 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use axum::Router;
+use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post};
 use inspector_domain::ProblemTypes;
 use inspector_domain::calendar::{self, Calendar};
 use tower_http::compression::CompressionLayer;
-use tower_http::cors::{Any, CorsLayer};
 
 use crate::app::{App, AppState};
 use crate::settings::Settings;
@@ -50,6 +54,7 @@ const USAGE: &str = "Помощник жилищного инспектора
     inspector [serve]                       сервер: запросы /api и собранный интерфейс
     inspector worker [--dry-run] [--once]   обработчик заданий для локальной модели
     inspector recompute                     пересчитать состояние всех открытых обращений
+    inspector demo                          добавить для показа неделю действий инспекторов (один раз)
 
 Настройки — переменные окружения или файл .env в корне проекта: DATABASE_URL, HOST, PORT, WEB_DIST,
 OLLAMA_URL, LLM_MODEL, YANDEX_MAPS_JS_KEY, START_LAT, START_LON.";
@@ -90,6 +95,7 @@ fn router(app: AppState) -> Router {
         .route("/api/appeals/{appeal_id}", get(appeal::get_appeal))
         .route("/api/appeals/{appeal_id}/draft", post(letters::draft))
         .route("/api/appeals/{appeal_id}/events", post(events::add_event))
+        .route("/api/letters/batch", post(letters::batch_draft))
         .route("/api/import", post(import::import_file))
         .route("/api/search", get(search::search))
         .route("/api/houses", get(houses::find_houses))
@@ -99,19 +105,22 @@ fn router(app: AppState) -> Router {
         .route("/api/companies/{inn}", get(companies::get_company))
         .route("/api/deadlines", get(deadlines::deadlines))
         .route("/api/visits", get(visits::visits))
+        .route("/api/geocode", get(geocode::geocode))
         .route("/api/overview", get(overview::overview))
         .route("/api/load", get(load::load))
         .route("/api/load/suggest", get(load::load_suggest))
         .route("/api/load/apply", post(load::load_apply))
-        .route("/api/admin/today", post(admin::set_today))
+        .route("/api/management/stats", get(management::stats))
+        .route("/api/management/districts", get(management::districts))
+        .route("/api/management/appeals", get(management::appeals))
+        .route_layer(from_fn_with_state(app.clone(), auth::authorize))
+        .route("/api/auth/session", get(auth::session))
+        .route("/api/auth/login", post(auth::login))
+        .route("/api/auth/logout", post(auth::logout))
+        .route("/api/auth/esia/start", get(auth::esia_start))
+        .route("/api/auth/esia/callback", get(auth::esia_complete))
         .method_not_allowed_fallback(web::method_not_allowed)
         .fallback(web::fallback)
-        .layer(
-            CorsLayer::new()
-                .allow_origin(Any)
-                .allow_methods(Any)
-                .allow_headers(Any),
-        )
         // интерфейс (wasm) весит несколько мегабайт: сжатие сокращает первую загрузку в 3–4 раза
         .layer(CompressionLayer::new())
         .with_state(app)
@@ -181,6 +190,7 @@ async fn shutdown() {
 
 async fn serve() -> Result<(), String> {
     let app = Arc::new(app(POOL_SIZE)?);
+    auth::init(&app).await.map_err(|e| e.detail)?;
     if let Err(why) = recompute_if_stale(&app).await {
         // без базы сервер всё равно поднимается: запросы ответят ошибкой, пока она не появится
         tracing::warn!("состояние обращений при запуске не проверено: {why}");
@@ -210,6 +220,7 @@ async fn serve() -> Result<(), String> {
 async fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         None | Some("serve") if args.len() <= 1 => serve().await,
+        Some("auth-user") => auth::create_user(&app(1)?, &args[1..]).await,
         Some("worker") => {
             let flags = &args[1..];
             if let Some(unknown) = flags
@@ -228,6 +239,18 @@ async fn run(args: &[String]) -> Result<(), String> {
             println!(
                 "пересчитано обращений: {n}, за {} мс",
                 started.elapsed().as_millis()
+            );
+            Ok(())
+        }
+        Some("demo") if args.len() == 1 => {
+            let app = app(1)?;
+            let mut client = app.pool.get().await.map_err(|e| format!("нет соединения с базой: {e}"))?;
+            let tx = client.transaction().await.map_err(|e| e.to_string())?;
+            let done = demo::seed(&tx, &app).await?;
+            tx.commit().await.map_err(|e| e.to_string())?;
+            println!(
+                "демо-действия добавлены: {} записей журнала у {} специалистов, закрыто обращений: {}",
+                done.events, done.inspectors, done.closed
             );
             Ok(())
         }

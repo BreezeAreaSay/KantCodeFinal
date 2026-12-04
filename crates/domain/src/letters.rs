@@ -132,6 +132,61 @@ pub fn uk_request(
     }
 }
 
+/// Одно обращение в общем запросе: суть, адрес (с квартирой, если она нужна) и что приложить к ответу.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchItem {
+    pub about: String,
+    pub place: String,
+    pub attachments: String,
+}
+
+/// Общий запрос в одну управляющую компанию по нескольким обращениям: перечень адресов с сутью
+/// и одни вопросы на все. Вопросы — общие для любой проблемы, приложения — все разные из обращений.
+pub fn uk_request_batch(items: &[BatchItem], uk: Option<&Uk>, today: NaiveDate, answer_days: i32) -> Letter {
+    let deadline = add_workdays(today, answer_days);
+    let mut lines = vec![
+        "О предоставлении информации".to_string(),
+        String::new(),
+        format!(
+            "В {MINISTRY} (далее — Министерство) поступили обращения по многоквартирным домам, \
+             которые обслуживает Ваша организация:"
+        ),
+    ];
+    lines.extend(items.iter().enumerate().map(|(i, it)| format!("{}. По вопросу {} — {}.", i + 1, it.about, it.place)));
+    lines.push(String::new());
+    lines.push(format!(
+        "В целях рассмотрения обращений прошу в срок до {} по каждому адресу сообщить:",
+        fmt_date(deadline)
+    ));
+    lines.push("1. Подтверждается ли указанная в обращении информация.".to_string());
+    lines.push("2. Какие меры приняты и когда.".to_string());
+    lines.push("3. Если нарушение не устранено — причину и срок, в который оно будет устранено.".to_string());
+    let mut attachments: Vec<&str> = Vec::new();
+    for it in items {
+        // «акт обследования и фотофиксацию» → «акт обследования», «фотофиксацию»: одинаковое не повторяем
+        for part in it.attachments.split([',', ';']).flat_map(|p| p.split(" и ")).map(str::trim).filter(|p| !p.is_empty()) {
+            if !attachments.contains(&part) {
+                attachments.push(part);
+            }
+        }
+    }
+    if !attachments.is_empty() {
+        lines.push(String::new());
+        lines.push(format!("К ответу прошу приложить подтверждающие материалы: {}.", attachments.join(", ")));
+    }
+    let body = lines.join("\n");
+    Letter {
+        kind: LetterKind::UkRequest,
+        to_name: Uk::name_of(uk),
+        to_email: Uk::email_of(uk),
+        subject: format!("О предоставлении информации по {} обращениям", items.len()),
+        check: check(&body, true),
+        body,
+        due_date: Some(deadline),
+        apartment_included: false,
+    }
+}
+
 /// Информационное письмо по статье 46 закона № 248-ФЗ: когда нарушение уже не зафиксировать.
 pub fn info_letter(problem: &Problem, address: &str, uk: Option<&Uk>, about: &str) -> Letter {
     let about = if about.is_empty() {
@@ -293,5 +348,29 @@ pub fn citizen_answer(
         kind,
         title: kind.title().to_string(),
         body: format!("{head}\n\n{text}"),
+    }
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+
+    #[test]
+    fn batch_letter_lists_every_address_once_and_merges_attachments() {
+        let item = |about: &str, place: &str, att: &str| BatchItem { about: about.into(), place: place.into(), attachments: att.into() };
+        let items = [
+            item("отсутствия отопления", "ул. Кирова, д. 59", "акт замера температуры"),
+            item("протечки кровли", "ул. Кирова, д. 61", "акт обследования и фотофиксацию"),
+            item("ненадлежащей уборки", "ул. Кирова, д. 63", "акт обследования и фотофиксацию"),
+        ];
+        let uk = Uk { name: Some("ООО \"УЮТ\"".into()), email: Some("uk@example.ru".into()) };
+        let day = NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
+        let l = uk_request_batch(&items, Some(&uk), day, 3);
+        assert!(l.body.contains("1. По вопросу отсутствия отопления — ул. Кирова, д. 59."));
+        assert!(l.body.contains("3. По вопросу ненадлежащей уборки — ул. Кирова, д. 63."));
+        assert!(l.body.contains("материалы: акт замера температуры, акт обследования, фотофиксацию."));
+        assert_eq!(l.subject, "О предоставлении информации по 3 обращениям");
+        assert_eq!(l.to_email, "uk@example.ru");
+        assert_eq!(l.due_date, NaiveDate::from_ymd_opt(2026, 11, 20));
     }
 }
