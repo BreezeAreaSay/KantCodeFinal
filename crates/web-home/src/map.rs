@@ -4,7 +4,8 @@ use leptos::html;
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
-/// Обращение на карте. `n` — номер дела в плане, если оно там есть.
+/// Обращение на карте. `n` — номер дела в плане, если оно там есть; `step` и `action` — шаг и кнопка этого дела.
+/// Остальное — для карточки, которая открывается по нажатию.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Dot {
     pub lat: f64,
@@ -12,6 +13,13 @@ pub struct Dot {
     pub severity: u8,
     pub n: Option<usize>,
     pub done: bool,
+    pub title: String,
+    pub address: String,
+    pub due: String,
+    pub due_class: String,
+    pub href: String,
+    pub step: String,
+    pub action: String,
 }
 
 /// Горячий дом: кольцо; `show` — подписать на карте (только у первого, чтобы не загромождать).
@@ -21,6 +29,24 @@ pub struct Ring {
     pub lon: f64,
     pub label: String,
     pub show: bool,
+    pub title: String,
+    pub text: String,
+    pub href: String,
+}
+
+/// Что показывать: по тяжести и кольца горячих домов. Меняется нажатием на легенду.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Filter {
+    pub crit: bool,
+    pub ser: bool,
+    pub calm: bool,
+    pub sig: bool,
+}
+
+impl Default for Filter {
+    fn default() -> Self {
+        Filter { crit: true, ser: true, calm: true, sig: true }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -52,6 +78,12 @@ extern "C" {
     fn highlight(this: &MapHandle, n: &JsValue) -> Result<(), JsValue>;
 
     #[wasm_bindgen(method, catch)]
+    fn filter(this: &MapHandle, show: &JsValue) -> Result<(), JsValue>;
+
+    #[wasm_bindgen(method, catch, js_name = showAll)]
+    fn show_all(this: &MapHandle, on: bool) -> Result<(), JsValue>;
+
+    #[wasm_bindgen(method, catch)]
     fn destroy(this: &MapHandle) -> Result<(), JsValue>;
 }
 
@@ -66,7 +98,7 @@ fn to_js<T: Serialize>(value: &T) -> JsValue {
 
 /// Карта создаётся один раз, при новых данных перерисовывается, `hl` подсвечивает дело из плана.
 #[component]
-pub fn HomeMap(scene: Memo<Scene>, hl: RwSignal<Option<usize>>) -> impl IntoView {
+pub fn HomeMap(scene: Memo<Scene>, hl: RwSignal<Option<usize>>, filter: RwSignal<Filter>, all: RwSignal<bool>) -> impl IntoView {
     let block = NodeRef::<html::Div>::new();
     let live = StoredValue::new_local(None::<Live>);
     let failed = RwSignal::new(false);
@@ -96,6 +128,22 @@ pub fn HomeMap(scene: Memo<Scene>, hl: RwSignal<Option<usize>>) -> impl IntoView
         live.with_value(|l| {
             if let Some(l) = l {
                 let _ = l.handle.highlight(&n.map(|n| JsValue::from_f64(n as f64)).unwrap_or(JsValue::NULL));
+            }
+        });
+    });
+    Effect::new(move |_| {
+        let f = filter.get();
+        live.with_value(|l| {
+            if let Some(l) = l {
+                let _ = l.handle.filter(&to_js(&f));
+            }
+        });
+    });
+    Effect::new(move |_| {
+        let on = all.get();
+        live.with_value(|l| {
+            if let Some(l) = l {
+                let _ = l.handle.show_all(on);
             }
         });
     });

@@ -6,7 +6,7 @@ mod map;
 use chrono::{Datelike, NaiveDate};
 use dto::{Batch, HotHouse, InspectorId, Overview, OverviewQuery, PlanItem, Since, WeekDay, WeekResult};
 use inspector_web_ui::prelude::*;
-use map::{Dot, HomeMap, Ring, Scene};
+use map::{Dot, Filter, HomeMap, Ring, Scene};
 
 /// Ответ сервера вместе с номером специалиста, для которого он пришёл: после смены специалиста
 /// на экране ещё прежние данные, и их надо приглушить, пока не придут новые.
@@ -104,6 +104,7 @@ fn plan_row(item: PlanItem, n: usize, next: bool, hl: RwSignal<Option<usize>>) -
             if hot { " todo--hot" } else { "" },
             if next { " todo--next" } else { "" },
         )
+            attr:data-n=n
             on:mouseenter=move |_| hl.set(Some(n))
             on:mouseleave=move |_| hl.set(None)
         >
@@ -314,12 +315,21 @@ fn scene_of(o: &Overview) -> Scene {
         .iter()
         .map(|p| {
             let at = o.plan.iter().position(|i| i.appeal_id == Some(p.appeal_id));
+            let plan = at.map(|i| &o.plan[i]);
+            let days = i64::from(p.days_left);
             Dot {
                 lat: p.lat,
                 lon: p.lon,
                 severity: p.severity,
                 n: at.map(|i| i + 1),
-                done: at.is_some_and(|i| o.plan[i].done),
+                done: plan.is_some_and(|i| i.done),
+                title: if p.label.is_empty() { format!("Обращение № {}", p.appeal_id) } else { p.label.clone() },
+                address: p.address.as_deref().map(format::address_short).unwrap_or_else(|| "адрес не указан".into()),
+                due: format::reply_phrase(days),
+                due_class: due_chip_class(days).to_string(),
+                href: routes::appeal(p.appeal_id),
+                step: plan.map(|i| i.title.clone()).unwrap_or_default(),
+                action: plan.filter(|i| !i.done).map(|i| action(&i.code).1.to_string()).unwrap_or_default(),
             }
         })
         .collect();
@@ -328,14 +338,41 @@ fn scene_of(o: &Overview) -> Scene {
         .iter()
         .filter_map(|h| o.hot_points.iter().find(|p| p.house_id == h.house_id).map(|p| (h, p)))
         .enumerate()
-        .map(|(i, (h, p))| Ring {
-            lat: p.lat,
-            lon: p.lon,
-            label: format!("{} · {}", format::address_short(&h.address), format::count(h.applicants_90d, RESIDENTS)),
-            show: i == 0,
+        .map(|(i, (h, p))| {
+            let address = format::address_short(&h.address);
+            let uk = h.uk_name.as_deref().map(|n| format!(" · {}", format::company_short(n))).unwrap_or_default();
+            Ring {
+                lat: p.lat,
+                lon: p.lon,
+                label: format!("{address} · {}", format::count(h.applicants_90d, RESIDENTS)),
+                show: i == 0,
+                title: address,
+                text: format!(
+                    "{} за 90 дней жаловались {} разных {}{uk}",
+                    format::count(h.appeals_90d, format::APPEALS),
+                    format::number(h.applicants_90d),
+                    format::plural(h.applicants_90d, ["жилец", "жильца", "жильцов"]),
+                ),
+                href: routes::house(h.house_id),
+            }
         })
         .collect();
     Scene { points, signals }
+}
+
+/// Кнопка легенды: нажатие прячет или показывает этот вид меток.
+fn legend_button(filter: RwSignal<Filter>, class: &'static str, label: &'static str, pick: fn(&mut Filter) -> &mut bool) -> impl IntoView {
+    let on = move || {
+        let mut f = filter.get();
+        *pick(&mut f)
+    };
+    view! {
+        <button class="mapcard__chip" class:is-off=move || !on() aria-pressed=move || on().to_string()
+            title="Показать или скрыть на карте"
+            on:click=move |_| filter.update(|f| { let v = pick(f); *v = !*v; })>
+            <i class=class></i>{label}
+        </button>
+    }
 }
 
 #[component]
@@ -348,17 +385,20 @@ pub fn HomePage() -> impl IntoView {
     );
     let stale = move || overview.data.with(|d| d.as_ref().is_some_and(|(id, _)| *id != app.inspector.get()));
     let hl = RwSignal::new(None::<usize>);
+    let filter = RwSignal::new(Filter::default());
+    let all = RwSignal::new(false);
     let scene = Memo::new(move |_| day(overview, scene_of).unwrap_or_default());
     let map_note = move || {
         let s = scene.get();
         let out = map::outside(&s);
         let shown = s.points.len() - out;
-        let mut note = format!("{} на карте", format::count(shown as i64, format::APPEALS));
-        if out > 0 {
-            note.push_str(&format!(" · ещё {} за городом", out));
+        if all.get() || out == 0 {
+            format!("{} на карте", format::count(s.points.len() as i64, format::APPEALS))
+        } else {
+            format!("{} на карте · ещё {} за городом", format::count(shown as i64, format::APPEALS), out)
         }
-        note
     };
+    let has_outside = move || scene.with(|s| map::outside(s) > 0);
 
     view! {
         <main class="page home">
@@ -389,14 +429,21 @@ pub fn HomePage() -> impl IntoView {
                         {move || day(overview, |o| plan_card(o, hl))}
                         <div class="home__right">
                             <section class="card mapcard" aria-label="Карта">
-                                <HomeMap scene=scene hl=hl/>
+                                <HomeMap scene=scene hl=hl filter=filter all=all/>
                                 <div class="mapcard__head">
-                                    <div class="mapcard__title"><b>"Мои обращения на карте"</b><span>{map_note}</span></div>
-                                    <div class="mapcard__legend">
-                                        <span><i class="l-crit"></i>"авария"</span>
-                                        <span><i class="l-ser"></i>"нет услуги"</span>
-                                        <span><i class="l-calm"></i>"остальное"</span>
-                                        <span><i class="l-sig"></i>"жалуются многие"</span>
+                                    <div class="mapcard__title">
+                                        <b>"Мои обращения на карте"</b><span>{map_note}</span>
+                                        <Show when=has_outside>
+                                            <button class="mapcard__all" on:click=move |_| all.update(|a| *a = !*a)>
+                                                {move || if all.get() { "Только город" } else { "Показать всё" }}
+                                            </button>
+                                        </Show>
+                                    </div>
+                                    <div class="mapcard__legend" role="group" aria-label="Что показывать на карте">
+                                        {legend_button(filter, "l-crit", "авария", |f| &mut f.crit)}
+                                        {legend_button(filter, "l-ser", "нет услуги", |f| &mut f.ser)}
+                                        {legend_button(filter, "l-calm", "остальное", |f| &mut f.calm)}
+                                        {legend_button(filter, "l-sig", "жалуются многие", |f| &mut f.sig)}
                                     </div>
                                 </div>
                             </section>

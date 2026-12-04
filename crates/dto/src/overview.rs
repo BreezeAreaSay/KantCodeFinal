@@ -92,6 +92,18 @@ pub struct MapPoint {
     pub lat: f64,
     /// Долгота дома.
     pub lon: f64,
+    /// Тип проблемы: «Нет отопления».
+    #[serde(default)]
+    pub label: String,
+    /// Адрес из обращения.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// Дней до срока ответа заявителю; отрицательное — срок вышел.
+    #[serde(default)]
+    pub days_left: i32,
+    /// Дом.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub house_id: Option<HouseId>,
 }
 
 /// Горячий дом на карте.

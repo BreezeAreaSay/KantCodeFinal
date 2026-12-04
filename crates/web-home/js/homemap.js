@@ -1,10 +1,15 @@
 // Карта на экране «Мой день»: обращения специалиста точками по тяжести, дела из плана — номерами,
-// горячие дома — кольцами. Leaflet и OpenStreetMap, без ключей. Управляет ею crates/web-home/src/map.rs.
+// горячие дома — кольцами. Всё нажимается: точка и кольцо открывают карточку с действием. Leaflet и OpenStreetMap,
+// без ключей. Управляет ею crates/web-home/src/map.rs.
 //
-//   const map = InspectorHomeMap.create(element);
-//   map.draw({ points: [{ lat, lon, severity, n, done }], signals: [{ lat, lon, label, show }] });
-//   map.highlight(2);   // номер дела из плана или null
+//   const map = InspectorHomeMap.create(element, { onFail });
+//   map.draw({ points: [...], signals: [...] });   // поля — в map.rs, структуры Dot и Ring
+//   map.highlight(2);                              // номер дела из плана или null
+//   map.filter({ crit: true, ser: true, calm: true, sig: true });
+//   map.showAll(true);                             // показать и то, что за городом
 //   map.destroy();
+//
+// Строки плана на странице помечены data-n: наведение на точку подсвечивает строку, нажатие — прокручивает к ней.
 (function () {
   "use strict";
 
@@ -12,7 +17,7 @@
   var LEAFLET_CSS = "/vendor/leaflet/leaflet.css";
   var TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
   var ATTRIBUTION = '© участники <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>';
-  /** Центр Калининграда и радиус «города» в градусах: точки дальше не растягивают карту, а считаются отдельно. */
+  /** Центр Калининграда и «город» в градусах: точки дальше не растягивают карту, пока не нажали «Показать всё». */
   var CENTER = [54.715, 20.49];
   var CITY = 0.12;
 
@@ -47,6 +52,31 @@
     return Math.abs(p.lat - CENTER[0]) < CITY && Math.abs(p.lon - CENTER[1]) < CITY * 1.8;
   }
 
+  function sevKey(s) {
+    return s >= 3 ? "crit" : s === 2 ? "ser" : "calm";
+  }
+
+  /** Строки плана с этими номерами: подсветить или снять подсветку. */
+  function rows(ns, on) {
+    ns.forEach(function (n) {
+      var row = document.querySelector('.todo[data-n="' + n + '"]');
+      if (row) row.classList.toggle("is-hl", on);
+    });
+  }
+
+  /** Карточка одного обращения во всплывающем окне. */
+  function itemHtml(p) {
+    var head = '<div class="mpop__title">' + (p.n != null ? '<span class="mpop__n">' + (p.done ? "✓" : p.n) + "</span>" : "") + esc(p.title) + "</div>";
+    var meta = '<div class="mpop__meta">' + esc(p.address) + (p.due ? ' · <span class="' + esc(p.due_class) + '">' + esc(p.due) + "</span>" : "") + "</div>";
+    var act;
+    if (p.n != null && !p.done && p.action) {
+      act = '<div class="mpop__step">Дело ' + p.n + " из плана: " + esc(p.step) + '</div><a class="btn btn--primary btn--s" href="' + esc(p.href) + '">' + esc(p.action) + "</a>";
+    } else {
+      act = '<a class="mpop__link" href="' + esc(p.href) + '">Открыть обращение →</a>';
+    }
+    return '<div class="mpop__item">' + head + meta + act + "</div>";
+  }
+
   function create(element, options) {
     var alive = true;
     var map = null;
@@ -54,37 +84,77 @@
     var scene = null;
     var hl = null;
     var resize = null;
+    var all = false;
+    var show = { crit: true, ser: true, calm: true, sig: true };
     var onFail = options && options.onFail;
+
+    function visible(p) {
+      return show[sevKey(p.severity)];
+    }
 
     function render() {
       if (!map || !scene) return;
       var L = window.L;
       if (layer) layer.remove();
       layer = L.layerGroup().addTo(map);
-      (scene.signals || []).forEach(function (s) {
-        var label = s.show ? '<span class="sigpin__label">' + esc(s.label) + "</span>" : "";
-        L.marker([s.lat, s.lon], { title: s.label, keyboard: false, icon: L.divIcon({ className: "", html: '<div class="sigpin">' + label + "</div>", iconSize: [0, 0] }) }).addTo(layer);
-      });
-      var points = scene.points || [];
-      points.filter(function (p) { return p.n == null; }).forEach(function (p) {
-        L.marker([p.lat, p.lon], { keyboard: false, interactive: false, icon: L.divIcon({ className: "", html: '<div class="dotpin dotpin--' + p.severity + '"></div>', iconSize: [0, 0] }) }).addTo(layer);
-      });
-      // у обращений одного дома одни координаты: номера раздвигаем, чтобы верхний не закрывал нижний
-      var seen = {};
-      points.filter(function (p) { return p.n != null; }).forEach(function (p) {
+
+      if (show.sig) {
+        (scene.signals || []).forEach(function (s) {
+          var label = s.show ? '<span class="sigpin__label">' + esc(s.label) + "</span>" : "";
+          var m = L.marker([s.lat, s.lon], { title: s.label, keyboard: false, icon: L.divIcon({ className: "", html: '<div class="sigpin">' + label + "</div>", iconSize: [0, 0] }) }).addTo(layer);
+          m.bindPopup('<div class="mpop"><div class="mpop__item"><div class="mpop__title">' + esc(s.title) + '</div><div class="mpop__meta">' + esc(s.text) +
+            '</div><a class="mpop__link" href="' + esc(s.href) + '">Открыть дом →</a></div></div>', { className: "mpop-wrap", maxWidth: 300, autoPanPaddingTopLeft: [16, 110], autoPanPaddingBottomRight: [16, 16] });
+        });
+      }
+
+      // обращения одного дома — одна метка: у них одни координаты
+      var groups = [];
+      var byKey = {};
+      (scene.points || []).filter(visible).forEach(function (p) {
         var key = p.lat.toFixed(5) + "," + p.lon.toFixed(5);
-        var k = seen[key] = (seen[key] || 0) + 1;
-        var lon = p.lon + (k - 1) * 0.0022;
-        var cls = "numpin" + (p.done ? " numpin--done" : p.severity >= 3 ? "" : " numpin--calm") + (p.n === hl ? " is-hl" : "");
-        L.marker([p.lat, lon], { keyboard: false, interactive: false, zIndexOffset: 1000 + (p.n === hl ? 500 : 0),
-          icon: L.divIcon({ className: "", html: '<div class="' + cls + '" data-n="' + p.n + '">' + (p.done ? "✓" : p.n) + "</div>", iconSize: [0, 0] }) }).addTo(layer);
+        if (!byKey[key]) { byKey[key] = { lat: p.lat, lon: p.lon, items: [] }; groups.push(byKey[key]); }
+        byKey[key].items.push(p);
+      });
+
+      groups.forEach(function (g) {
+        var numbered = g.items.filter(function (p) { return p.n != null; }).sort(function (a, b) { return a.n - b.n; });
+        var ns = numbered.map(function (p) { return p.n; });
+        var top = Math.max.apply(null, g.items.map(function (p) { return p.severity; }));
+        var count = g.items.length > 1 ? '<span class="pincount">' + g.items.length + "</span>" : "";
+        var html, z;
+        if (numbered.length) {
+          var first = numbered.filter(function (p) { return !p.done; })[0] || numbered[0];
+          var allDone = numbered.every(function (p) { return p.done; });
+          var cls = "numpin" + (allDone ? " numpin--done" : top >= 3 ? "" : " numpin--calm") + (ns.indexOf(hl) >= 0 ? " is-hl" : "");
+          html = '<div class="' + cls + '" data-ns=" ' + ns.join(" ") + ' ">' + (allDone ? "✓" : first.n) + count + "</div>";
+          z = 1000;
+        } else {
+          html = '<div class="dotpin dotpin--' + top + (g.items.length > 1 ? " dotpin--many" : "") + '">' + count + "</div>";
+          z = 0;
+        }
+        var m = L.marker([g.lat, g.lon], { keyboard: false, zIndexOffset: z, riseOnHover: true, icon: L.divIcon({ className: "", html: html, iconSize: [0, 0] }) }).addTo(layer);
+        var body = g.items.map(itemHtml).join("");
+        var note = g.items.length > 1
+          ? '<div class="mpop__note">' + g.items.length + " обращения по этому дому — можно ответить одним запросом в УК</div>"
+          : "";
+        m.bindPopup('<div class="mpop">' + note + body + "</div>", { className: "mpop-wrap", maxWidth: 320, minWidth: 240, maxHeight: 320, autoPanPaddingTopLeft: [16, 110], autoPanPaddingBottomRight: [16, 16] });
+        m.on("mouseover", function () { rows(ns, true); });
+        m.on("mouseout", function () { rows(ns, false); });
+        m.on("click", function () {
+          if (!ns.length) return;
+          var row = document.querySelector('.todo[data-n="' + ns[0] + '"]');
+          if (row) row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        });
       });
     }
 
     function fit() {
-      var city = (scene && scene.points || []).filter(inCity);
-      if (city.length > 1) {
-        map.fitBounds(window.L.latLngBounds(city.map(function (p) { return [p.lat, p.lon]; })), { padding: [70, 50], maxZoom: 14 });
+      var pts = (scene && scene.points || []);
+      var shown = all ? pts : pts.filter(inCity);
+      if (shown.length > 1) {
+        map.fitBounds(window.L.latLngBounds(shown.map(function (p) { return [p.lat, p.lon]; })), { padding: [70, 50], maxZoom: 14 });
+      } else if (shown.length === 1) {
+        map.setView([shown[0].lat, shown[0].lon], 14);
       } else {
         map.setView(CENTER, 12);
       }
@@ -119,8 +189,16 @@
         hl = n == null ? null : n;
         if (!map) return;
         element.querySelectorAll(".numpin").forEach(function (el) {
-          el.classList.toggle("is-hl", String(hl) === el.dataset.n);
+          el.classList.toggle("is-hl", hl != null && (el.dataset.ns || "").indexOf(" " + hl + " ") >= 0);
         });
+      },
+      filter: function (next) {
+        show = next;
+        render();
+      },
+      showAll: function (on) {
+        all = Boolean(on);
+        if (map && scene) fit();
       },
       destroy: function () {
         alive = false;
@@ -131,10 +209,5 @@
     };
   }
 
-  /** Сколько точек за пределами города: их карта не показывает, подпись над картой называет число. */
-  function outside(points) {
-    return (points || []).filter(function (p) { return !inCity(p); }).length;
-  }
-
-  window.InspectorHomeMap = { create: create, outside: outside };
+  window.InspectorHomeMap = { create: create };
 })();
