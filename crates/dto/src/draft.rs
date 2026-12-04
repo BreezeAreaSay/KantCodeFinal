@@ -105,3 +105,10 @@ pub struct CitizenAnswerDraft {
     /// Всегда `null`: получатель — заявитель, ИНН у него нет. Вторая версия.
     pub to_inn: Option<String>,
 }
+
+/// Тело `POST /api/letters/batch`: общий запрос в одну УК по нескольким обращениям.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BatchDraftBody {
+    /// Обращения: у всех должна быть одна и та же управляющая компания дома.
+    pub appeal_ids: Vec<crate::common::AppealId>,
+}

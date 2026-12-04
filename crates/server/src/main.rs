@@ -85,6 +85,7 @@ fn router(app: AppState) -> Router {
         .route("/api/appeals/{appeal_id}", get(appeal::get_appeal))
         .route("/api/appeals/{appeal_id}/draft", post(letters::draft))
         .route("/api/appeals/{appeal_id}/events", post(events::add_event))
+        .route("/api/letters/batch", post(letters::batch_draft))
         .route("/api/import", post(import::import_file))
         .route("/api/search", get(search::search))
         .route("/api/houses", get(houses::find_houses))

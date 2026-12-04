@@ -74,20 +74,27 @@ pub async fn seed(db: &impl GenericClient, app: &App) -> Result<Done, String> {
 
     let mut done = Done::default();
     for who in inspectors {
-        let appeals: Vec<Appeal> = db::rows(
+        let appeals: Vec<(Appeal, String)> = db::rows(
             db,
-            "select a.id, a.house_id from appeals a join appeal_state s on s.appeal_id = a.id
-              where a.is_open and a.assignee = $1 and s.uk_status = 'нет запроса'
-                and exists (select 1 from houses h where h.id = a.house_id and h.uk_inn is not null)
+            "select a.id, a.house_id, h.uk_inn from appeals a join appeal_state s on s.appeal_id = a.id
+               join houses h on h.id = a.house_id
+              where a.is_open and a.assignee = $1 and s.uk_status = 'нет запроса' and h.uk_inn is not null
               order by s.score desc, a.received, a.id",
             &[&who],
         )
         .await
         .map_err(failed)?
         .iter()
-        .map(|r| Ok(Appeal { id: r.try_get("id")?, house_id: r.try_get("house_id")? }))
-        .collect::<Result<_, tokio_postgres::Error>>()
+        .map(|r| Ok((Appeal { id: r.try_get("id")?, house_id: r.try_get("house_id")? }, r.try_get::<_, String>("uk_inn")?)))
+        .collect::<Result<Vec<_>, tokio_postgres::Error>>()
         .map_err(|e| e.to_string())?;
+        // самую большую группу на одну УК не трогаем: она остаётся на главной в «Одним письмом»
+        let mut per_uk: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for (_, inn) in &appeals {
+            *per_uk.entry(inn.as_str()).or_default() += 1;
+        }
+        let keep = per_uk.iter().filter(|(_, n)| **n >= 2).max_by_key(|(inn, n)| (**n, std::cmp::Reverse(*inn))).map(|(inn, _)| inn.to_string());
+        let appeals: Vec<Appeal> = appeals.into_iter().filter(|(_, inn)| Some(inn) != keep.as_ref()).map(|(a, _)| a).collect();
         let rest: Vec<&Appeal> = appeals.iter().skip(KEEP_TOP).collect();
         if rest.is_empty() {
             continue;
