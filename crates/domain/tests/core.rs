@@ -65,6 +65,36 @@ fn problem_types() {
 
 /// Слова эксперта: одна жалоба на текущую крышу важнее семи жалоб на грязь в подъезде.
 #[test]
+fn every_appeal_lands_in_one_of_thirteen_categories() {
+    let labels: Vec<&str> = T.categories().iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "Водоснабжение и водоотведение", "Отопление и горячая вода", "Электроснабжение", "Газоснабжение",
+            "Содержание дома", "Лифты", "Санитария", "Отходы", "Двор и благоустройство", "Освещение",
+            "Безопасность", "Начисления и платежи", "Управление домом",
+        ]
+    );
+    // у каждого типа проблемы есть категория, и она из списка
+    for t in T.types() {
+        let category = T.category_of(Some(&t.code), None).unwrap_or_else(|| panic!("у типа «{}» нет категории", t.code));
+        assert!(labels.contains(&category.label.as_str()));
+    }
+    let of = |code: Option<&str>, topic: Option<&str>| T.category_of(code, topic).map(|c| c.code.as_str());
+    assert_eq!(of(Some("no_heating"), None), Some("heating"));
+    assert_eq!(of(Some("flood"), Some("любая тема")), Some("water"));
+    assert_eq!(of(Some("collapse"), None), Some("safety"));
+    // обращение без своего типа: категорию подсказывает тема
+    assert_eq!(of(Some("topic"), Some("Газопровод")), Some("gas"));
+    assert_eq!(of(None, Some("Вывоз ТКО")), Some("waste"));
+    assert_eq!(of(None, Some("Общее собрание собственников")), Some("management"));
+    assert_eq!(of(None, Some("Теплоснабжение")), Some("heating"));
+    // ничего не подошло — категории нет
+    assert_eq!(of(None, Some("Другое")), None);
+    assert_eq!(of(None, None), None);
+}
+
+#[test]
 fn one_roof_beats_seven_dirty_entrances() {
     let today = day(2026, 11, 17);
     let roof = score(

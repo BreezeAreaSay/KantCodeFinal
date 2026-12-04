@@ -281,6 +281,14 @@ fn queue() {
     let response: QueueResponse = assert_roundtrip(json!({"total": 468, "counts": counts_json(), "items": [queue_item_json(), queue_item_bare_json()]}));
     assert_eq!((response.total, response.items.len()), (468, 2));
     assert_roundtrip::<QueueResponse>(json!({"total": 0, "counts": counts_json(), "items": []}));
+
+    let by_category: QueueResponse = assert_roundtrip(json!({
+        "total": 2, "counts": counts_json(), "items": [],
+        "categories": [{"code": "water", "label": "Водоснабжение и водоотведение", "count": 2}, {"code": "gas", "label": "Газоснабжение", "count": 0}]
+    }));
+    assert_eq!((by_category.categories.len(), by_category.categories[0].count), (2, 2));
+    let filters: QueueFilters = assert_roundtrip(json!({"assignee": 11, "category": "water"}));
+    assert_eq!(filters.category.as_deref(), Some("water"));
 }
 
 #[test]

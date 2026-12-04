@@ -48,10 +48,23 @@ pub struct ProblemType {
     pub norm_source: Option<String>,
     #[serde(default)]
     pub apartment: bool,
+    /// Код категории из раздела `categories`; у запасного типа не задан.
+    #[serde(default)]
+    pub category: Option<String>,
     #[serde(default)]
     pub patterns: Vec<String>,
     #[serde(default)]
     pub request: Option<Request>,
+}
+
+/// Категория обращений (раздел `categories`): так инспектор сортирует очередь по теме.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Category {
+    pub code: String,
+    pub label: String,
+    /// Шаблоны для обращений без своего типа: ищутся по теме обращения.
+    #[serde(default)]
+    pub topics: Vec<String>,
 }
 
 /// Веса причин приоритета (раздел `weights`).
@@ -92,6 +105,9 @@ pub struct Config {
     pub reply_days: i32,
     /// Срок ответа управляющей компании, рабочих дней.
     pub uk_answer_days: i32,
+    /// Категории обращений в порядке показа; он же порядок проверки тем.
+    #[serde(default)]
+    pub categories: Vec<Category>,
     /// Порядок важен: срабатывает первый подходящий тип.
     pub types: Vec<ProblemType>,
     pub fallback: ProblemType,
@@ -196,6 +212,8 @@ pub struct ProblemTypes {
     rx: Vec<Regex>,
     /// В шаблонах есть `\b`: искать надо по «тени» текста, где граница слова такая же, как в Python.
     boundary: bool,
+    /// Шаблоны тем каждой категории, в порядке `categories`.
+    topic_rx: Vec<Option<Regex>>,
 }
 
 impl ProblemTypes {
@@ -280,6 +298,39 @@ impl ProblemTypes {
             boundary |= translated.boundary;
             sources.push(translated.source);
         }
+        let mut seen = std::collections::HashSet::new();
+        for c in &cfg.categories {
+            if !seen.insert(c.code.as_str()) {
+                return invalid(format!("категория «{}» записана дважды", c.code));
+            }
+        }
+        for t in &cfg.types {
+            if let Some(code) = t.category.as_deref()
+                && !seen.contains(code)
+            {
+                return invalid(format!(
+                    "у типа «{}» категория «{code}», которой нет в разделе categories",
+                    t.code
+                ));
+            }
+        }
+        let mut topic_rx = Vec::with_capacity(cfg.categories.len());
+        for c in &cfg.categories {
+            if c.topics.is_empty() {
+                topic_rx.push(None);
+                continue;
+            }
+            let joined = c
+                .topics
+                .iter()
+                .map(|p| format!("(?:{p})"))
+                .collect::<Vec<_>>()
+                .join("|");
+            topic_rx.push(Some(Regex::new(&joined).map_err(|e| ConfigError::Pattern {
+                code: format!("категория {}", c.code),
+                source: Box::new(e),
+            })?));
+        }
         let any = RegexSet::new(&sources).map_err(|e| ConfigError::Pattern {
             code: "все типы вместе".into(),
             source: Box::new(e),
@@ -297,12 +348,41 @@ impl ProblemTypes {
             any,
             rx,
             boundary,
+            topic_rx,
         })
     }
 
     /// Весь конфиг: `reply_days`, `uk_answer_days`, `weights` и остальное.
     pub fn cfg(&self) -> &Config {
         &self.cfg
+    }
+
+    /// Категории в порядке показа.
+    pub fn categories(&self) -> &[Category] {
+        &self.cfg.categories
+    }
+
+    /// Категория по коду.
+    pub fn category(&self, code: &str) -> Option<&Category> {
+        self.cfg.categories.iter().find(|c| c.code == code)
+    }
+
+    /// Категория обращения: у обращения с известным типом — категория типа, иначе первая категория,
+    /// чей шаблон нашёл что-то в теме. Не нашлась — `None`: такое обращение видно только без выбора категории.
+    pub fn category_of(&self, code: Option<&str>, subsubject: Option<&str>) -> Option<&Category> {
+        if let Some(typ) = code.and_then(|code| self.by_code(code)) {
+            return typ.category.as_deref().and_then(|c| self.category(c));
+        }
+        let topic = Self::norm(subsubject.unwrap_or_default());
+        if topic.is_empty() {
+            return None;
+        }
+        self.cfg
+            .categories
+            .iter()
+            .zip(&self.topic_rx)
+            .find(|(_, rx)| rx.as_ref().is_some_and(|rx| rx.is_match(&topic)))
+            .map(|(c, _)| c)
     }
 
     /// Типы в порядке конфига.

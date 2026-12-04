@@ -179,7 +179,7 @@ pub mod routes {
     }
 
     pub fn queue_query(query: &leptos_router::params::ParamsMap) -> String {
-        let fields = ["scope", "urgent", "soon", "uk_waiting"];
+        let fields = ["scope", "urgent", "soon", "uk_waiting", "category"];
         let filters = fields.into_iter().filter_map(|key| query.get_str(key).map(|value| (key, value)))
             .collect::<std::collections::BTreeMap<_, _>>();
         crate::api::query_string(&filters)
