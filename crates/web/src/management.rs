@@ -19,9 +19,6 @@ pub fn ManagerHome() -> impl IntoView {
                 <div><h1 class="page__title">"Кабинет руководителя"</h1>
                     <p class="page__sub">"Обращения и работа инспекторов отдела"</p>
                 </div>
-                <span class="spacer"></span>
-                <A href=routes::DEPARTMENT_APPEALS attr:class="btn"><Icon name="inbox"/>"Все обращения"</A>
-                <A href=routes::LOAD attr:class="btn btn--primary"><Icon name="users"/>"Нагрузка"</A>
             </div>
             <nav class="department__tabs" aria-label="Разрез статистики">
                 {[
@@ -39,7 +36,7 @@ pub fn ManagerHome() -> impl IntoView {
                     let (name, rows) = match dimension.get() {
                         "companies" => ("Управляющая компания", stats.companies),
                         "inspectors" => ("Сотрудник", stats.inspectors),
-                        _ => ("Район", stats.districts),
+                        _ => ("Муниципальное образование", stats.districts),
                     };
                     view! { <Statistics name=name rows=rows/> }.into_any()
                 }
