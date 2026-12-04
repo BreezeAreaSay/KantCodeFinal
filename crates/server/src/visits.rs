@@ -44,7 +44,7 @@ pub async fn visits_of(
             title: r.try_get("violation_type")?,
             prescription_id: Some(r.try_get("id")?),
             appeal_id: None,
-            house_id: r.try_get("house_id")?,
+            house_id: Some(r.try_get("house_id")?),
             address: r.try_get("address")?,
             lat: r.try_get("lat")?,
             lon: r.try_get("lon")?,
@@ -55,8 +55,8 @@ pub async fn visits_of(
             priority_reason: None,
         });
     }
-    const KNM: &str = "select a.id, a.subsubject, a.assignee, s.severity, h.id as house_id, h.address, h.lat, h.lon from appeal_state s join appeals a on a.id = s.appeal_id
-        join houses h on h.id = a.house_id where s.knm_date = $1 ";
+    const KNM: &str = "select a.id, a.subsubject, a.assignee, s.severity, h.id as house_id, coalesce(h.address, a.address) as address, h.lat, h.lon from appeal_state s join appeals a on a.id = s.appeal_id
+        left join houses h on h.id = a.house_id where s.knm_date = $1 ";
     let knm = match &inspector {
         Some(i) => db::rows(db, &format!("{KNM}and a.assignee = $2"), &[&day, i]).await?,
         None => db::rows(db, KNM, &[&day]).await?,

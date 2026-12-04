@@ -78,7 +78,7 @@ pub async fn seed(db: &impl GenericClient, app: &App) -> Result<Done, String> {
             db,
             "select a.id, a.house_id, h.uk_inn from appeals a join appeal_state s on s.appeal_id = a.id
                join houses h on h.id = a.house_id
-              where a.is_open and a.assignee = $1 and s.uk_status = 'нет запроса' and h.uk_inn is not null
+              where a.is_open and a.assignee = $1 and s.uk_status = 'нет запроса' and s.knm_date is null and h.uk_inn is not null
               order by s.score desc, a.received, a.id",
             &[&who],
         )

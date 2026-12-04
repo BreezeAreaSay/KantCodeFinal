@@ -95,7 +95,7 @@ fn route_url(scene: &Scene) -> Option<String> {
 #[component]
 fn VisitRow(n: usize, point: VisitPoint, #[prop(optional_no_strip)] inspector: Option<String>) -> impl IntoView {
     let here = routes::here();
-    let house = routes::house(point.house_id);
+    let house = point.house_id.map(routes::house);
     let on_map = located(&point);
     let address = address(&point);
     let reason = point.priority_reason.clone().unwrap_or_default();
@@ -108,7 +108,7 @@ fn VisitRow(n: usize, point: VisitPoint, #[prop(optional_no_strip)] inspector: O
         <li class="visit">
             <span class=if on_map { "num-badge" } else { "num-badge num-badge--off" }>{n}</span>
             <div class="visit__title">
-                <A href=move || routes::with_back(&house, &here.get()) attr:class="visit__addr">{address}</A>
+                {match house { Some(house) => view! { <A href=move || routes::with_back(&house, &here.get()) attr:class="visit__addr">{address}</A> }.into_any(), None => view! { <span class="visit__addr">{address}</span> }.into_any() }}
                 {tier}
                 {(!on_map).then(|| view! {
                     <span class="chip chip--outline" title="Координаты дома не найдены, на карте его нет">"нет координат"</span>
@@ -427,7 +427,7 @@ mod tests {
             title: Some("Отопление".into()),
             prescription_id: Some("ДЕМО-0001".into()),
             appeal_id: None,
-            house_id: 1,
+            house_id: Some(1),
             address: Some("ул. Земельная, д. 4А".into()),
             lat,
             lon,
