@@ -91,15 +91,26 @@
     var selectedPoint = params.get("map_point");
     var selectedHouse = params.get("map_house");
     var restored = false;
+    var activeMap = null;
     function saveMapState(event) {
-      var link = event.target instanceof Element && event.target.closest(".mpop a[href]");
-      if (!link || !element.contains(link)) return;
+      var link = event.target instanceof Element && event.target.closest("a[href]");
+      if (!link || link.origin !== window.location.origin) return;
       try {
+        var target = new URL(link.href);
+        var encoded = target.searchParams.get("back");
+        if (!encoded) return;
+        var back = new URL(window.atob(encoded), window.location.origin);
+        if (back.origin !== window.location.origin || back.pathname !== "/") return;
         window.sessionStorage.setItem("inspector:home:filter", JSON.stringify(show));
         window.sessionStorage.setItem("inspector:home:all", String(all));
+        if (!back.searchParams.has("map_point") && !back.searchParams.has("map_house")) {
+          back.searchParams.set(activeMap ? activeMap.key : "map_point", activeMap ? activeMap.id : "0");
+          target.searchParams.set("back", window.btoa(back.pathname + back.search + back.hash));
+          link.href = target.href;
+        }
       } catch (_) {}
     }
-    document.addEventListener("click", saveMapState, true);
+    window.addEventListener("click", saveMapState, true);
 
     function visible(p) {
       return show[sevKey(p.severity)];
@@ -117,6 +128,8 @@
           var m = L.marker([s.lat, s.lon], { title: s.label, keyboard: false, icon: L.divIcon({ className: "", html: '<div class="sigpin">' + label + "</div>", iconSize: [0, 0] }) }).addTo(layer);
           m.bindPopup('<div class="mpop"><div class="mpop__item"><div class="mpop__title">' + esc(s.title) + '</div><div class="mpop__meta">' + esc(s.text) +
             '</div><a class="mpop__link" href="' + esc(s.href) + '">Открыть дом →</a></div></div>', { className: "mpop-wrap", maxWidth: 300, autoPanPaddingTopLeft: [16, 110], autoPanPaddingBottomRight: [16, 16] });
+          m.on("popupopen", function () { activeMap = { key: "map_house", id: String(s.id) }; });
+          m.on("popupclose", function () { activeMap = null; });
           if (!restored && selectedHouse === String(s.id)) { m.openPopup(); restored = true; }
         });
       }
@@ -152,6 +165,8 @@
           ? '<div class="mpop__note">' + g.items.length + " обращения по этому дому — можно ответить одним запросом в УК</div>"
           : "";
         m.bindPopup('<div class="mpop">' + note + body + "</div>", { className: "mpop-wrap", maxWidth: 320, minWidth: 240, maxHeight: 320, autoPanPaddingTopLeft: [16, 110], autoPanPaddingBottomRight: [16, 16] });
+        m.on("popupopen", function () { activeMap = { key: "map_point", id: String(g.items[0].id) }; });
+        m.on("popupclose", function () { activeMap = null; });
         if (!restored && g.items.some(function (p) { return selectedPoint === String(p.id); })) { m.openPopup(); restored = true; }
         m.on("mouseover", function () { rows(ns, true); });
         m.on("mouseout", function () { rows(ns, false); });
@@ -213,7 +228,7 @@
       },
       destroy: function () {
         alive = false;
-        document.removeEventListener("click", saveMapState, true);
+        window.removeEventListener("click", saveMapState, true);
         if (resize) resize.disconnect();
         if (map) map.remove();
         map = null;
