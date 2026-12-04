@@ -50,7 +50,7 @@ const MINISTRY_TOPICS: [&str; 6] = [
     "Горячее водоснабжение",
     "Плата за ЖКУ",
 ];
-const TABLES: &str = "jobs, prescriptions, cases, events, appeal_state, appeals, inspectors, house_management, houses, companies, meta";
+const TABLES: &str = "jobs, prescriptions, cases, events, appeal_state, appeals, inspector_districts, inspectors, house_management, houses, companies, meta";
 const INSPECTORS: i32 = 20;
 const DEFAULT_APPEALS: &str = "data/raw/appeals.parquet";
 const DEFAULT_REGISTRY: &str = "data/raw/Жилищный надзор 2026.xlsx";
@@ -203,6 +203,12 @@ pub fn run(settings: &Settings, args: &Args) -> Result<()> {
     tx.batch_execute(&format!("drop table if exists {TABLES} cascade"))?;
     tx.batch_execute(&schema)
         .with_context(|| format!("не удалось создать таблицы по {}", schema_path.display()))?;
+    // закрепление за округами: таблица пустая, её заполнит сервер при запуске
+    let districts_path = settings.path("db/districts.sql");
+    let districts = std::fs::read_to_string(&districts_path)
+        .with_context(|| format!("не удалось прочитать {}", districts_path.display()))?;
+    tx.batch_execute(&districts)
+        .with_context(|| format!("не удалось создать таблицы по {}", districts_path.display()))?;
     tx.execute(
         "insert into meta (key, value) values ('today', $1)",
         &[&today.to_string()],
@@ -240,7 +246,7 @@ pub fn run(settings: &Settings, args: &Args) -> Result<()> {
         "{}; координаты из кэша: {coords}",
         matching::summary(&matches)
     );
-    println!("очередь не рассчитана: таблица appeal_state пустая, её заполнит сервер при запуске");
+    println!("очередь не рассчитана: таблица appeal_state пустая, её заполнит сервер при запуске; округа инспекторам он закрепит там же");
     println!("загрузка заняла {:.1} с", started.elapsed().as_secs_f64());
     Ok(())
 }

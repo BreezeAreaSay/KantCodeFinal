@@ -1,12 +1,12 @@
 //! Мой день: стартовый экран инспектора. Слева — план на сегодня (дела по порядку, у следующего — причина и кнопка),
 //! справа — карта его обращений с горячими домами и три итога: неделя, «одним письмом», «заметить раньше».
 //! Всё приходит одним запросом `GET /api/overview`.
-mod map;
+pub mod map;
 
 use chrono::{Datelike, NaiveDate};
 use dto::{Batch, BatchDraftBody, EventType, HotHouse, InspectorId, LetterDraft, NewEventBody, Overview, OverviewQuery, PlanItem, Since, WeekDay, WeekResult};
 use inspector_web_ui::prelude::*;
-use map::{Dot, Filter, HomeMap, Ring, Scene};
+use map::{Dot, Filter, HomeMap, Ring, Scene, legend_button};
 
 /// Ответ сервера вместе с номером специалиста, для которого он пришёл: после смены специалиста
 /// на экране ещё прежние данные, и их надо приглушить, пока не придут новые.
@@ -439,6 +439,7 @@ fn scene_of(o: &Overview) -> Scene {
                 href: home_appeal(p.appeal_id, plan.filter(|i| !i.done).map(|i| i.code.as_str())),
                 step: plan.map(|i| i.title.clone()).unwrap_or_default(),
                 action: plan.filter(|i| !i.done).map(|i| action(&i.code).1.to_string()).unwrap_or_default(),
+                who: String::new(),
             }
         })
         .collect();
@@ -466,22 +467,7 @@ fn scene_of(o: &Overview) -> Scene {
             }
         })
         .collect();
-    Scene { points, signals }
-}
-
-/// Кнопка легенды: нажатие прячет или показывает этот вид меток.
-fn legend_button(filter: RwSignal<Filter>, class: &'static str, label: &'static str, pick: fn(&mut Filter) -> &mut bool) -> impl IntoView {
-    let on = move || {
-        let mut f = filter.get();
-        *pick(&mut f)
-    };
-    view! {
-        <button class="mapcard__chip" class:is-off=move || !on() aria-pressed=move || on().to_string()
-            title="Показать или скрыть на карте"
-            on:click=move |_| filter.update(|f| { let v = pick(f); *v = !*v; })>
-            <i class=class></i>{label}
-        </button>
-    }
+    Scene { points, signals, group_note: None }
 }
 
 #[component]

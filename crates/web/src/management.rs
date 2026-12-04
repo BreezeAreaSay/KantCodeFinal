@@ -1,12 +1,20 @@
 use crate::district_shapes::{SHAPES, VIEW_BOX};
-use dto::{DepartmentAppeals, DistrictStat, DistrictsResponse};
+use dto::{DepartmentAppeals, DepartmentMap, DepartmentSummary, DistrictStat, DistrictsResponse};
+use inspector_web_home::map::{Dot, Filter, HomeMap, Scene, legend_button, outside};
 use inspector_web_team::{LoadFocus, LoadPanel};
 use inspector_web_ui::prelude::*;
 use leptos_router::NavigateOptions;
 use leptos_router::hooks::{use_navigate, use_query_map};
 use std::collections::BTreeMap;
 
-/// Что красит карту: обращения за 12 месяцев или открытые сейчас, всё — на 10 тысяч жителей.
+/// Что показывает карта: округа, закрашенные по числу обращений, или все открытые обращения точками.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layer {
+    Districts,
+    Points,
+}
+
+/// Что красит карту округов: обращения за 12 месяцев или открытые сейчас, всё — на 10 тысяч жителей.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Measure {
     Year,
@@ -48,30 +56,36 @@ fn decimal(v: f64) -> String {
     text.strip_suffix(".0").unwrap_or(&text).replace('.', ",")
 }
 
-fn manager_href(measure: Measure, district: Option<&str>) -> String {
+fn manager_href(layer: Layer, measure: Measure, district: Option<&str>) -> String {
     let mut params = BTreeMap::new();
+    if layer == Layer::Points { params.insert("view", "points".to_string()); }
     if measure == Measure::Open { params.insert("show", "open".to_string()); }
     if let Some(code) = district { params.insert("district", code.to_string()); }
     format!("{}{}", routes::HOME, api::query_string(&params))
 }
 
+/// Адрес кабинета с картой обращений: на него возвращает ссылка «назад» из карточки обращения.
+const POINTS_HREF: &str = "/?view=points";
+
 #[component]
 pub fn ManagerHome() -> impl IntoView {
-    set_crumbs(|| vec![Crumb::here("Кабинет руководителя")]);
+    set_crumbs(|| vec![Crumb::here("Кабинет администратора")]);
     let query = use_query_map();
     let navigate = use_navigate();
+    let layer = Memo::new(move |_| if query.read().get_str("view") == Some("points") { Layer::Points } else { Layer::Districts });
     let measure = Memo::new(move |_| if query.read().get_str("show") == Some("open") { Measure::Open } else { Measure::Year });
     let selected = Memo::new(move |_| query.read().get_str("district").map(str::to_string));
-    let go = Callback::new(move |(m, district): (Measure, Option<String>)| {
-        navigate(&manager_href(m, district.as_deref()), NavigateOptions { replace: true, scroll: false, ..Default::default() });
+    let go = Callback::new(move |(l, m, district): (Layer, Measure, Option<String>)| {
+        navigate(&manager_href(l, m, district.as_deref()), NavigateOptions { replace: true, scroll: false, ..Default::default() });
     });
     let data = use_query(|| (), |_| api::get::<DistrictsResponse>("/api/management/districts"));
     let focus = Signal::derive(move || {
-        let code = selected.get()?;
+        let code = selected.get().filter(|_| layer.get() == Layer::Districts)?;
         data.data.with(|d| {
             d.as_ref()?.districts.iter().find(|x| x.code == code).map(|x| LoadFocus {
                 district: x.name.clone(),
                 open: x.inspectors.iter().map(|i| (i.id, i.open)).collect(),
+                assigned: x.assigned.clone(),
             })
         })
     });
@@ -79,24 +93,142 @@ pub fn ManagerHome() -> impl IntoView {
         <main class="page manager">
             <div class="page__head">
                 <div>
-                    <h1 class="page__title">"Кабинет руководителя"</h1>
-                    <p class="page__sub">"Где жалуются чаще и кто сколько ведёт"</p>
+                    <h1 class="page__title">"Кабинет администратора"</h1>
+                    <p class="page__sub">"Где жалуются чаще, кто за какой округ отвечает и кто сколько ведёт"</p>
                 </div>
                 <span class="spacer"></span>
                 <div class="manager__switch" role="group" aria-label="Что показывать на карте">
-                    {[(Measure::Year, "За 12 месяцев"), (Measure::Open, "Открытые сейчас")].into_iter().map(|(m, label)| view! {
-                        <button type="button" class="btn btn--ghost btn--s" aria-pressed=move || (measure.get() == m).to_string()
-                            on:click=move |_| go.run((m, selected.get_untracked()))>{label}</button>
+                    {[(Layer::Districts, "Округа"), (Layer::Points, "Все обращения")].into_iter().map(|(l, label)| view! {
+                        <button type="button" class="btn btn--ghost btn--s" aria-pressed=move || (layer.get() == l).to_string()
+                            on:click=move |_| go.run((l, measure.get_untracked(), None))>{label}</button>
                     }).collect_view()}
                 </div>
+                <Show when=move || layer.get() == Layer::Districts>
+                    <div class="manager__switch" role="group" aria-label="Чем закрасить округа">
+                        {[(Measure::Year, "За 12 месяцев"), (Measure::Open, "Открытые сейчас")].into_iter().map(|(m, label)| view! {
+                            <button type="button" class="btn btn--ghost btn--s" aria-pressed=move || (measure.get() == m).to_string()
+                                on:click=move |_| go.run((Layer::Districts, m, selected.get_untracked()))>{label}</button>
+                        }).collect_view()}
+                    </div>
+                </Show>
             </div>
-            {move || match (data.data.get(), data.error.get()) {
-                (Some(d), _) => view! { <DistrictsMap data=d measure=measure selected=selected go=go/> }.into_any(),
-                (None, Some(e)) => view! { <div style="margin-bottom:16px"><ErrorBox message=e.message/></div> }.into_any(),
-                _ => view! { <Loading/> }.into_any(),
+            <SummaryRow/>
+            {move || match layer.get() {
+                Layer::Points => view! { <PointsMap/> }.into_any(),
+                Layer::Districts => match (data.data.get(), data.error.get()) {
+                    (Some(d), _) => view! { <DistrictsMap data=d measure=measure selected=selected go=go/> }.into_any(),
+                    (None, Some(e)) => view! { <div style="margin-bottom:16px"><ErrorBox message=e.message/></div> }.into_any(),
+                    _ => view! { <Loading/> }.into_any(),
+                },
             }}
             <LoadPanel focus=focus/>
         </main>
+    }
+}
+
+/// Сводные индикаторы отдела: что в работе, что ждёт и что горит на ближайшую неделю.
+#[component]
+fn SummaryRow() -> impl IntoView {
+    let summary = use_query(|| (), |_| api::get::<DepartmentSummary>("/api/management/summary"));
+    move || match (summary.data.get(), summary.error.get()) {
+        (Some(s), _) => {
+            let period = format!("с {} по {}", format::date_short(s.today), format::date_short(s.week_end));
+            let dot = |n: i64, bad: &'static str| if n > 0 { bad } else { "dot dot--good" };
+            view! {
+                <section class="grid grid--kpi reg-kpi5" aria-label="Сводные индикаторы отдела">
+                    <Stat label="В работе" value=format::number(s.in_work) sub="открытых обращений у отдела"/>
+                    <Stat label="Ждём ответа УК" value=format::number(s.waiting_uk) sub="запрос отправлен, ответа ещё нет" dot="dot dot--warning"/>
+                    <Stat label="Просрочено ответов заявителям" value=format::number(s.citizen_overdue)
+                        sub="срок ответа вышел, итогового ответа нет" dot=dot(s.citizen_overdue, "dot dot--serious")/>
+                    <Stat label="КНМ на неделю" value=format::number(s.knm_week) sub=period.clone() dot="dot dot--warning"/>
+                    <Stat label="Предписаний со сроком в 7 дней" value=format::number(s.prescriptions_week)
+                        sub=format!("срок исполнения {period}") dot=dot(s.prescriptions_week, "dot dot--warning")/>
+                </section>
+            }.into_any()
+        }
+        (None, Some(e)) => view! { <div style="margin-bottom:16px"><ErrorBox message=e.message/></div> }.into_any(),
+        _ => view! { <div class="grid grid--kpi reg-kpi5"><Loading/></div> }.into_any(),
+    }
+}
+
+/// Точки на карте: все открытые обращения по тяжести, карточка при нажатии. Та же карта, что на «Моём дне».
+fn points_scene(app: App, map: &DepartmentMap) -> Scene {
+    let back = POINTS_HREF;
+    let points = map.points.iter().map(|p| {
+        let days = i64::from(p.days_left);
+        Dot {
+            lat: p.lat,
+            lon: p.lon,
+            severity: p.severity,
+            n: None,
+            done: false,
+            title: if p.label.is_empty() { format!("Обращение № {}", p.appeal_id) } else { p.label.clone() },
+            address: p.address.as_deref().map(format::address_short).unwrap_or_else(|| "адрес не указан".into()),
+            due: format::reply_phrase(days),
+            due_class: due_chip_class(days).to_string(),
+            href: routes::with_back(&routes::appeal(p.appeal_id), back),
+            step: String::new(),
+            action: String::new(),
+            who: p.inspector.map_or_else(|| "Не назначено".to_string(), |id| app.inspector_name(id)),
+        }
+    }).collect();
+    Scene { points, signals: Vec::new(), group_note: Some(String::new()) }
+}
+
+#[component]
+fn PointsMap() -> impl IntoView {
+    let map = use_query(|| (), |_| api::get::<DepartmentMap>("/api/management/map"));
+    view! {
+        {move || match (map.data.get(), map.error.get()) {
+            (Some(m), _) => view! { <PointsCard map=m/> }.into_any(),
+            (None, Some(e)) => view! { <div style="margin-bottom:16px"><ErrorBox message=e.message/></div> }.into_any(),
+            _ => view! { <Loading/> }.into_any(),
+        }}
+    }
+}
+
+/// Карта создаётся, когда обращения уже пришли: так она сразу подбирает масштаб по точкам.
+#[component]
+fn PointsCard(map: DepartmentMap) -> impl IntoView {
+    let app = use_app();
+    let without = map.without_coordinates;
+    let scene = Memo::new(move |_| points_scene(app, &map));
+    let filter = RwSignal::new(Filter::default());
+    // вся область, а не только город: у администратора обращения по всем округам
+    let all = RwSignal::new(true);
+    let hl = RwSignal::new(None::<usize>);
+    let note = move || {
+        let s = scene.get();
+        let out = outside(&s);
+        let mut text = format::count(s.points.len() as i64, format::APPEALS) + " на карте";
+        if !all.get() && out > 0 {
+            text = format!("{} на карте · ещё {out} за городом", format::count((s.points.len() - out) as i64, format::APPEALS));
+        }
+        if without > 0 {
+            text += &format!(" · ещё {} без координат дома", format::number(without));
+        }
+        text
+    };
+    let has_outside = move || scene.with(|s| outside(s) > 0);
+    view! {
+        <section class="card mapcard manager__points" aria-label="Все открытые обращения на карте">
+            <HomeMap scene=scene hl=hl filter=filter all=all label="Все открытые обращения на карте"/>
+            <div class="mapcard__head">
+                <div class="mapcard__title">
+                    <b>"Все открытые обращения"</b><span>{note}</span>
+                    <Show when=has_outside>
+                        <button class="mapcard__all" on:click=move |_| all.update(|a| *a = !*a)>
+                            {move || if all.get() { "Только город" } else { "Показать всё" }}
+                        </button>
+                    </Show>
+                </div>
+                <div class="mapcard__legend" role="group" aria-label="Что показывать на карте">
+                    {legend_button(filter, "l-crit", "авария", |f| &mut f.crit)}
+                    {legend_button(filter, "l-ser", "нет услуги", |f| &mut f.ser)}
+                    {legend_button(filter, "l-calm", "остальное", |f| &mut f.calm)}
+                </div>
+            </div>
+        </section>
     }
 }
 
@@ -105,7 +237,7 @@ fn DistrictsMap(
     data: DistrictsResponse,
     measure: Memo<Measure>,
     selected: Memo<Option<String>>,
-    go: Callback<(Measure, Option<String>)>,
+    go: Callback<(Layer, Measure, Option<String>)>,
 ) -> impl IntoView {
     let app = use_app();
     let districts = StoredValue::new(data.districts);
@@ -113,7 +245,7 @@ fn DistrictsMap(
     let find = move |code: &str| districts.with_value(|list| list.iter().find(|d| d.code == code).cloned());
     let toggle = move |code: &str| {
         let next = (selected.get_untracked().as_deref() != Some(code)).then(|| code.to_string());
-        go.run((measure.get_untracked(), next));
+        go.run((Layer::Districts, measure.get_untracked(), next));
     };
     let mut shapes: Vec<_> = SHAPES.iter().collect();
     // мелкие округа поверх крупных: иначе на Пионерский или Янтарный не навести
@@ -188,8 +320,9 @@ fn DistrictsMap(
                                     <dt>"На 10 тыс. жителей"</dt><dd>{if empty { "—".to_string() } else { decimal(m.per10k(&d)) }}</dd>
                                     <dt>"Открыто сейчас"</dt><dd>{if empty { "—".to_string() } else { format::number(d.open) }}</dd>
                                     <dt>"Из них срочных"</dt><dd>{if empty { "—".to_string() } else { format::number(d.urgent) }}</dd>
+                                    <dt>"Закреплено специалистов"</dt><dd>{format::number(d.assigned.len() as i64)}</dd>
                                 </dl>
-                                <p>{if empty { "В выгрузке нет обращений из этого округа" } else { "Нажмите, чтобы увидеть, кто ведёт его обращения" }}</p>
+                                <p>{if empty { "В выгрузке нет обращений из этого округа" } else { "Нажмите, чтобы увидеть, кто за ним закреплён" }}</p>
                             </div>
                         })
                     })}
@@ -206,20 +339,20 @@ fn DistrictsMap(
                     <span><i class="dmap__swatch dmap__swatch--none"></i>"нет данных"</span>
                 </div>
                 {move || selected.get().and_then(|code| find(&code)).map(|d| {
-                    let who = if d.inspectors.is_empty() {
-                        "открытых обращений нет".to_string()
+                    let who = if d.assigned.is_empty() {
+                        "за округом никто не закреплён".to_string()
                     } else {
-                        // полный список — в таблице специалистов ниже: там у каждого цифра по округу
-                        let list: Vec<String> = d.inspectors.iter().take(5).map(|i| format!("{} — {}", app.inspector_name(i.id), i.open)).collect();
-                        let rest = d.inspectors.len().saturating_sub(5);
+                        // полный список — в таблице специалистов ниже: закреплённые идут в ней первыми
+                        let list: Vec<String> = d.assigned.iter().take(6).map(|&id| app.inspector_name(id)).collect();
+                        let rest = d.assigned.len().saturating_sub(6);
                         let more = if rest > 0 { format!(" и ещё {}", format::count(rest as i64, format::SPECIALISTS)) } else { String::new() };
-                        format!("больше всех ведут: {}{more}", list.join(", "))
+                        format!("закреплены: {}{more}", list.join(", "))
                     };
                     view! {
                         <div class="manager__focus">
                             <b>{d.full_name.clone()}</b>
                             <span>{format!("открыто {}, срочных {} · {who}", format::number(d.open), format::number(d.urgent))}</span>
-                            <button type="button" class="btn btn--s" on:click=move |_| go.run((measure.get_untracked(), None))>"Снять выбор"</button>
+                            <button type="button" class="btn btn--s" on:click=move |_| go.run((Layer::Districts, measure.get_untracked(), None))>"Снять выбор"</button>
                         </div>
                     }
                 })}

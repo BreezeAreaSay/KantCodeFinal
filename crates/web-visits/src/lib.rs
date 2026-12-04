@@ -491,6 +491,10 @@ mod tests {
         assert_eq!(route_url(&everyone), None);
 
         // день без выездов: карта города
-        assert_eq!(scene_of(&loaded(true, vec![], day), name), Scene::default());
+        let empty = loaded(true, vec![], day);
+        assert_eq!(scene_of(&empty, name), Scene { round_trip: true, ..Scene::default() });
+        let mut one_way_empty = empty;
+        one_way_empty.resp.round_trip = false;
+        assert_eq!(scene_of(&one_way_empty, name), Scene::default());
     }
 }

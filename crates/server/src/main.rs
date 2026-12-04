@@ -31,6 +31,7 @@ mod queue;
 mod recompute;
 mod search;
 mod settings;
+mod territory;
 mod visits;
 mod web;
 mod worker;
@@ -53,6 +54,10 @@ const USAGE: &str = "Помощник жилищного инспектора
     inspector [serve]                       сервер: запросы /api и собранный интерфейс
     inspector worker [--dry-run] [--once]   обработчик заданий для локальной модели
     inspector recompute                     пересчитать состояние всех открытых обращений
+    inspector districts [--force] [--city N]
+                                            закрепить округа за инспекторами, если ещё не закреплены; --force — заново,
+                                            --city N — отдать Калининграду N инспекторов вместо доли по обращениям
+    inspector rebalance [--dry-run]         раздать открытые обращения заново по округам, передачи пишутся в журнал
     inspector demo                          добавить для показа неделю действий инспекторов (один раз)
 
 Настройки — переменные окружения или файл .env в корне проекта: DATABASE_URL, HOST, PORT, WEB_DIST,
@@ -104,6 +109,9 @@ fn router(app: AppState) -> Router {
         .route("/api/load/apply", post(load::load_apply))
         .route("/api/management/stats", get(management::stats))
         .route("/api/management/districts", get(management::districts))
+        .route("/api/management/summary", get(management::summary))
+        .route("/api/management/map", get(management::map))
+        .route("/api/management/inspectors/{id}", get(management::inspector))
         .route("/api/management/appeals", get(management::appeals))
         .route_layer(from_fn_with_state(app.clone(), auth::authorize))
         .route("/api/auth/session", get(auth::session))
@@ -167,6 +175,16 @@ async fn recompute_if_stale(app: &App) -> Result<(), String> {
     Ok(())
 }
 
+/// Закрепляет округа за инспекторами. Без `force` — только если закрепления ещё нет. Возвращает таблицу для печати.
+async fn seed_districts(app: &App, force: bool, city: Option<usize>) -> Result<Option<String>, String> {
+    let failed = |e: error::ApiError| e.detail;
+    let mut client = app.pool.get().await.map_err(|e| format!("нет соединения с базой: {e}"))?;
+    let tx = client.transaction().await.map_err(|e| e.to_string())?;
+    let table = territory::seed(&tx, force, city).await.map_err(failed)?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(table.map(|table| territory::describe(&table)))
+}
+
 async fn shutdown() {
     let interrupt = tokio::signal::ctrl_c();
     let mut terminate =
@@ -183,6 +201,12 @@ async fn serve() -> Result<(), String> {
     if let Err(why) = recompute_if_stale(&app).await {
         // без базы сервер всё равно поднимается: запросы ответят ошибкой, пока она не появится
         tracing::warn!("состояние обращений при запуске не проверено: {why}");
+    }
+    // округа за инспекторами: при первом запуске на загруженной базе; готовое закрепление не трогаем
+    match seed_districts(&app, false, None).await {
+        Ok(Some(table)) => tracing::info!("округа закреплены за инспекторами:\n{table}"),
+        Ok(None) => {}
+        Err(why) => tracing::warn!("округа за инспекторами не закреплены: {why}"),
     }
     let address = format!("{}:{}", app.settings.host(), app.settings.port()?);
     let listener = tokio::net::TcpListener::bind(&address)
@@ -228,6 +252,56 @@ async fn run(args: &[String]) -> Result<(), String> {
             println!(
                 "пересчитано обращений: {n}, за {} мс",
                 started.elapsed().as_millis()
+            );
+            Ok(())
+        }
+        Some("districts") => {
+            // inspector districts [--force] [--city N]
+            let mut force = false;
+            let mut city = None;
+            let mut flags = args[1..].iter();
+            while let Some(flag) = flags.next() {
+                match flag.as_str() {
+                    "--force" => force = true,
+                    "--city" => {
+                        let n = flags.next().and_then(|n| n.parse::<usize>().ok());
+                        city = Some(n.filter(|&n| n >= 1).ok_or("districts: после --city нужно число инспекторов для Калининграда")?);
+                        force = true;
+                    }
+                    other => return Err(format!("districts: неизвестный параметр {other}\n\n{USAGE}")),
+                }
+            }
+            match seed_districts(&app(1)?, force, city).await? {
+                Some(table) => println!("округа закреплены за инспекторами:\n{table}"),
+                None => println!("округа уже закреплены; заново — `inspector districts --force`"),
+            }
+            Ok(())
+        }
+        Some("rebalance") if args[1..].iter().all(|f| f == "--dry-run") && args.len() <= 2 => {
+            let dry = args.len() == 2;
+            let app = app(1)?;
+            let failed = |e: error::ApiError| e.detail;
+            // округа за инспекторами нужны для раздачи: на только что загруженной базе их закрепляем сами
+            if !dry && let Some(table) = seed_districts(&app, false, None).await? {
+                println!("округа закреплены за инспекторами:\n{table}");
+            }
+            let mut client = app.pool.get().await.map_err(|e| format!("нет соединения с базой: {e}"))?;
+            let tx = client.transaction().await.map_err(|e| e.to_string())?;
+            let today = db::today_of(&tx).await.map_err(failed)?;
+            let done = territory::rebalance_open(&tx, &app, today, !dry).await.map_err(failed)?;
+            tx.commit().await.map_err(|e| e.to_string())?;
+            println!(
+                "{}открытых обращений {}: у своих осталось {} (назначено контрольное мероприятие), передано {}, без округа в закреплении {}",
+                if dry { "(пробный запуск, ничего не записано) " } else { "" },
+                done.open, done.kept, done.moved, done.no_district
+            );
+            println!(
+                "у инспектора открытых: было от {} до {}, стало от {} до {}; домов, где обращения ведут двое (у одного назначено КНМ): {}",
+                done.before.0, done.before.1, done.after.0, done.after.1, done.split_houses
+            );
+            println!(
+                "демо-предписаний {}: передано другому инспектору {}",
+                done.prescriptions, done.prescriptions_moved
             );
             Ok(())
         }
