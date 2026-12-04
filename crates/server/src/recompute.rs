@@ -214,7 +214,11 @@ pub async fn recompute(
         Vec::with_capacity(n),
         Vec::with_capacity(n),
     );
-    let (mut uk_dues, mut knm_dates) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    let (mut uk_dues, mut knm_dates, mut inspect_dues) = (
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+    );
     for (r, id) in rows.iter().zip(&ids) {
         let subsubject: Option<String> = r.try_get("subsubject")?;
         let code: Option<String> = r.try_get("problem_code")?;
@@ -244,6 +248,8 @@ pub async fn recompute(
                 .unwrap_or(i32::MAX),
             repeat_applicant: repeat.contains(id),
             prescription,
+            // проверка назначена — срок инспектора выполнен и приоритет не поднимает
+            inspection_planned: t.knm_date.is_some(),
             uk_rating: r.try_get("rating_score")?,
             manual: t.manual.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
         };
@@ -256,19 +262,21 @@ pub async fn recompute(
         citizen_statuses.push(t.citizen_status);
         uk_dues.push(t.uk_due);
         knm_dates.push(t.knm_date);
+        inspect_dues.push(s.inspect_due);
     }
     // одна команда на все строки; порядок строк тот же, в каком их отдал первый запрос
     db::exec(
         db,
-        "insert into appeal_state (appeal_id, as_of, score, severity, days_left, reasons, uk_status, citizen_status, uk_due, knm_date)
-           select t.appeal_id, $2::date, t.score, t.severity, t.days_left, t.reasons, t.uk_status, t.citizen_status, t.uk_due, t.knm_date
-           from unnest($1::bigint[], $3::int[], $4::int[], $5::int[], $6::jsonb[], $7::text[], $8::text[], $9::date[], $10::date[])
-                with ordinality as t (appeal_id, score, severity, days_left, reasons, uk_status, citizen_status, uk_due, knm_date, n)
+        "insert into appeal_state (appeal_id, as_of, score, severity, days_left, reasons, uk_status, citizen_status, uk_due, knm_date, inspect_due)
+           select t.appeal_id, $2::date, t.score, t.severity, t.days_left, t.reasons, t.uk_status, t.citizen_status, t.uk_due, t.knm_date, t.inspect_due
+           from unnest($1::bigint[], $3::int[], $4::int[], $5::int[], $6::jsonb[], $7::text[], $8::text[], $9::date[], $10::date[], $11::date[])
+                with ordinality as t (appeal_id, score, severity, days_left, reasons, uk_status, citizen_status, uk_due, knm_date, inspect_due, n)
            order by t.n
            on conflict (appeal_id) do update set as_of = excluded.as_of, score = excluded.score, severity = excluded.severity,
              days_left = excluded.days_left, reasons = excluded.reasons, uk_status = excluded.uk_status,
-             citizen_status = excluded.citizen_status, uk_due = excluded.uk_due, knm_date = excluded.knm_date",
-        &[&ids, &today, &scores, &severities, &days_left, &reasons, &uk_statuses, &citizen_statuses, &uk_dues, &knm_dates],
+             citizen_status = excluded.citizen_status, uk_due = excluded.uk_due, knm_date = excluded.knm_date,
+             inspect_due = excluded.inspect_due",
+        &[&ids, &today, &scores, &severities, &days_left, &reasons, &uk_statuses, &citizen_statuses, &uk_dues, &knm_dates, &inspect_dues],
     )
     .await?;
     Ok(n as i64)

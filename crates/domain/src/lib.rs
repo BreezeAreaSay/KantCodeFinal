@@ -4,6 +4,7 @@
 //! (ответы прежней версии на Python в `tests/golden`, сама она из проекта удалена). Имена функций те же, что в Python.
 //!
 //! - [`address`] — нормализация адресов и сравнение номеров домов;
+//! - [`calendar`] — производственный календарь: праздники, переносы, рабочие дни;
 //! - [`problems`] — тип проблемы по тексту, правила из `config/problem_types.json`;
 //! - [`priority`] — балл обращения и его причины;
 //! - [`anonymize`] — обезличивание текста и проверка писем на утечки;
@@ -16,6 +17,7 @@
 
 pub mod address;
 pub mod anonymize;
+pub mod calendar;
 pub mod intake;
 pub mod letters;
 pub mod priority;

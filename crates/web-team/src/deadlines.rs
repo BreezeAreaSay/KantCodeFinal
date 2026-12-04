@@ -40,6 +40,7 @@ fn kind_view(kind: DeadlineKind) -> (&'static str, &'static str) {
     match kind {
         DeadlineKind::CitizenReply => ("message-square-text", "ответ заявителю"),
         DeadlineKind::UkAnswer => ("mail", "ответ УК"),
+        DeadlineKind::OrganizeInspection => ("calendar", "организовать проверку"),
         DeadlineKind::Knm => ("map-pinned", "проверка"),
         DeadlineKind::PrescriptionDeadline => ("file-text", "срок предписания"),
         DeadlineKind::PrescriptionCheck => ("map-pinned", "проверка предписания"),

@@ -27,6 +27,9 @@
     "reply_3_days": 20,
     "reply_7_days": 12,
     "reply_14_days": 5,
+    "inspect_overdue": 25,
+    "inspect_3_days": 20,
+    "inspect_7_days": 12,
     "other_applicant": 4,
     "other_applicants_max": 12,
     "prescription_same": 10,
@@ -36,6 +39,13 @@
     "low_rating_threshold": 41
   },
   "reply_days": 30,
+  "inspect_days": {
+    "3": 5,
+    "2": 10,
+    "1": 20,
+    "0": 25
+  },
+  "inspect_before_reply_days": 5,
   "uk_answer_days": 3,
   "types": [
     {

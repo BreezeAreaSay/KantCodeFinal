@@ -108,6 +108,185 @@ fn fresh_heating_beats_old_billing_question() {
     assert!(heat.score > bill.score);
 }
 
+/// Срок инспектора: через 5, 10, 20 и 25 дней от поступления по тяжести 3, 2, 1 и 0.
+#[test]
+fn inspector_deadline_follows_severity() {
+    let received = day(2026, 11, 2);
+    let cases = [
+        ("gas", 5),
+        ("no_water", 10),
+        ("cleaning", 20),
+        ("billing", 25),
+    ];
+    for (code, days) in cases {
+        let due = T.inspect_due(&T.describe(code, ""), received);
+        assert_eq!(due, received + chrono::Days::new(days), "{code}");
+    }
+    // обращение без типа — запасной тип с тяжестью 1: 20 дней
+    assert_eq!(
+        T.inspect_due(&T.describe("topic", "Иное"), received),
+        day(2026, 11, 22)
+    );
+}
+
+/// Срок инспектора не позже срока ответа заявителю минус 5 дней, что бы ни стояло в `inspect_days`.
+#[test]
+fn inspector_deadline_never_passes_reply_minus_five() {
+    let received = day(2026, 11, 2);
+    let json = std::fs::read_to_string(ProblemTypes::default_path().expect("конфиг найден"))
+        .expect("конфиг читается");
+    let mut cfg: serde_json::Value = serde_json::from_str(&json).expect("json");
+    cfg["inspect_days"]["0"] = 29.into();
+    cfg["inspect_days"]["1"] = 30.into();
+    let wide = ProblemTypes::from_str(&cfg.to_string()).expect("конфиг годится");
+    for code in ["cleaning", "billing"] {
+        let due = wide.inspect_due(&wide.describe(code, ""), received);
+        assert_eq!(due, day(2026, 11, 27), "{code}: 2 ноября + 30 дней − 5");
+        assert_eq!(due, wide.reply_due(received) - chrono::Days::new(5));
+    }
+    // меньший срок по тяжести остаётся как есть
+    assert_eq!(
+        wide.inspect_due(&wide.describe("gas", ""), received),
+        day(2026, 11, 7)
+    );
+    // запас до срока ответа 24 дня: потолок 30 − 24 = 6 дней от поступления
+    cfg["inspect_before_reply_days"] = 24.into();
+    let tight = ProblemTypes::from_str(&cfg.to_string()).expect("конфиг годится");
+    assert_eq!(
+        tight.inspect_due(&tight.describe("gas", ""), received),
+        day(2026, 11, 7),
+        "5 дней по тяжести меньше потолка"
+    );
+    assert_eq!(
+        tight.inspect_due(&tight.describe("billing", ""), received),
+        day(2026, 11, 8),
+        "29 дней по тяжести режутся до 6"
+    );
+}
+
+/// Тяжесть берётся на день поступления: у «нет отопления» зимой она выше, и срок от этого не плавает.
+#[test]
+fn inspector_deadline_uses_severity_on_receipt_day() {
+    let heating = T.describe("no_heating", "");
+    // октябрь–апрель: тяжесть 3, срок 5 дней; летом — тяжесть 2, срок 10 дней
+    assert_eq!(T.inspect_due(&heating, day(2026, 11, 2)), day(2026, 11, 7));
+    assert_eq!(T.inspect_due(&heating, day(2026, 6, 1)), day(2026, 6, 11));
+    // обращение, поступившее летом, зимой сохраняет свой срок
+    let in_winter = score(
+        &heating,
+        day(2026, 6, 1),
+        day(2026, 11, 20),
+        &ScoreContext::default(),
+        &T,
+    );
+    assert_eq!(in_winter.inspect_due, day(2026, 6, 11));
+    assert_eq!(in_winter.severity, 3, "приоритет по-прежнему видит сезон");
+}
+
+/// Просроченный и близкий срок проверки добавляют баллы и называют причину.
+#[test]
+fn inspector_deadline_lifts_priority() {
+    let problem = T.describe("cleaning", "");
+    let received = day(2026, 11, 2); // срок проверки 22 ноября
+    let at = |today: NaiveDate, ctx: &ScoreContext| score(&problem, received, today, ctx, &T);
+    let inspect = |s: &inspector_domain::Score| {
+        s.reasons
+            .iter()
+            .find(|r| r.code == "inspect")
+            .map(|r| (r.text.clone(), r.points))
+    };
+    let plain = ScoreContext::default();
+
+    let far = at(day(2026, 11, 12), &plain);
+    assert_eq!(inspect(&far), None, "10 дней — рано");
+    assert_eq!(
+        (far.inspect_due, far.inspect_days_left),
+        (day(2026, 11, 22), 10)
+    );
+
+    let week = at(day(2026, 11, 15), &plain);
+    assert_eq!(
+        inspect(&week),
+        Some(("Срок проверки через 7 дн.".into(), 12))
+    );
+    let three = at(day(2026, 11, 19), &plain);
+    assert_eq!(
+        inspect(&three),
+        Some(("Срок проверки через 3 дн.".into(), 20))
+    );
+    let today = at(day(2026, 11, 22), &plain);
+    assert_eq!(
+        inspect(&today),
+        Some(("Срок проверки истекает сегодня".into(), 20))
+    );
+    let late = at(day(2026, 11, 25), &plain);
+    assert_eq!(
+        inspect(&late),
+        Some(("Срок проверки вышел 3 дн. назад".into(), 25))
+    );
+    assert_eq!(late.inspect_days_left, -3);
+    // балл остаётся суммой причин
+    for s in [&far, &week, &three, &today, &late] {
+        assert_eq!(s.score, s.reasons.iter().map(|r| r.points).sum::<i32>());
+    }
+    assert!(late.score > three.score && three.score > week.score && week.score > far.score);
+
+    // проверка назначена — срок выполнен, баллов за него нет, а сам срок остаётся в ответе
+    let planned = ScoreContext {
+        inspection_planned: true,
+        ..Default::default()
+    };
+    let done = at(day(2026, 11, 25), &planned);
+    assert_eq!(inspect(&done), None);
+    assert_eq!(done.inspect_due, day(2026, 11, 22));
+    assert_eq!(late.score - done.score, 25);
+}
+
+/// Старое обращение без назначенной проверки обходит свежее той же тяжести.
+#[test]
+fn overdue_inspection_beats_fresh_appeal_of_same_kind() {
+    let problem = T.describe("repair", "");
+    let today = day(2026, 11, 17);
+    let old = score(
+        &problem,
+        day(2026, 10, 20),
+        today,
+        &ScoreContext::default(),
+        &T,
+    );
+    let fresh = score(
+        &problem,
+        day(2026, 11, 16),
+        today,
+        &ScoreContext::default(),
+        &T,
+    );
+    assert!(old.score > fresh.score);
+    assert_eq!(
+        old.reasons
+            .iter()
+            .find(|r| r.code == "inspect")
+            .map(|r| r.points),
+        Some(25)
+    );
+}
+
+#[test]
+fn config_without_inspector_deadline_for_a_severity_is_an_error() {
+    let json = std::fs::read_to_string(ProblemTypes::default_path().expect("конфиг найден"))
+        .expect("конфиг читается");
+    let mut cfg: serde_json::Value = serde_json::from_str(&json).expect("json");
+    cfg["inspect_days"]
+        .as_object_mut()
+        .expect("объект")
+        .remove("2");
+    let err = ProblemTypes::from_str(&cfg.to_string()).expect_err("нет срока для тяжести 2");
+    assert!(err.to_string().contains("inspect_days"), "{err}");
+    let mut cfg: serde_json::Value = serde_json::from_str(&json).expect("json");
+    cfg["inspect_before_reply_days"] = 31.into();
+    assert!(ProblemTypes::from_str(&cfg.to_string()).is_err());
+}
+
 #[test]
 fn anonymize_and_letter() {
     let src = "Я, Петрова Анна Сергеевна, ул. Садовая, 7, кв. 12. Нет отопления. Телефон +7 (900) 111-22-33, \
@@ -228,6 +407,16 @@ fn config_is_loaded_from_path_and_from_str() {
     assert_eq!(from_str.cfg(), from_path.cfg());
     assert_eq!(parsed.cfg(), from_path.cfg());
     assert_eq!(from_path.cfg().reply_days, 30);
+    assert_eq!(
+        from_path
+            .cfg()
+            .inspect_days
+            .values()
+            .copied()
+            .collect::<Vec<_>>(),
+        [25, 20, 10, 5]
+    );
+    assert_eq!(from_path.cfg().inspect_before_reply_days, 5);
     assert_eq!(from_path.cfg().uk_answer_days, 3);
     assert_eq!(from_path.weights().severity[&3], 60);
     assert_eq!(from_path.severity_label(2), "нет услуги");
