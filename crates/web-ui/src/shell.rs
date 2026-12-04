@@ -156,7 +156,6 @@ fn Rail(open: RwSignal<bool>, on_close: Callback<()>) -> impl IntoView {
                     <div class="rail__group" role="group" aria-labelledby="nav-team">
                         <p class="rail__label" id="nav-team">"Отдел"</p>
                         <RailItem href=routes::DEPARTMENT_APPEALS icon="inbox" label="Все обращения"/>
-                        <RailItem href=routes::LOAD icon="users" label="Нагрузка"/>
                     </div>
                 })}
             </nav>

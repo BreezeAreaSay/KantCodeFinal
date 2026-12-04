@@ -1,35 +1,42 @@
 use axum::{Json, extract::{Query, State}};
-use inspector_dto::{DepartmentAppeal, DepartmentAppeals, DepartmentRow, DepartmentStats};
+use inspector_dto::{
+    DepartmentAppeal, DepartmentAppeals, DepartmentRow, DepartmentStats, DistrictInspector, DistrictStat, DistrictsResponse,
+    InspectorId,
+};
 use serde::Deserialize;
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
-use crate::{app::AppState, error::ApiResult};
+use crate::{app::AppState, db, error::ApiResult};
 
-// Первые пять знаков ОКТМО, наименование округа и его центр.
-// Росстат: https://rosstat.gov.ru/storage/mediabank/pr_9-16012025.pdf#page=23
-const DISTRICTS: [(&str, &str, &str); 22] = [
-    ("27701", "Городской", "калининград"),
-    ("27503", "Багратионовский", "багратионовск"),
-    ("27705", "Балтийский", "балтийск"),
-    ("27506", "Гвардейский", "гвардейск"),
-    ("27507", "Гурьевский", "гурьевск"),
-    ("27709", "Гусевский", "гусев"),
-    ("27510", "Зеленоградский", "зеленоградск"),
-    ("27513", "Краснознаменский", "краснознаменск"),
-    ("27711", "Ладушкинский", "ладушкин"),
-    ("27712", "Мамоновский", "мамоново"),
-    ("27514", "Неманский", "неман"),
-    ("27515", "Нестеровский", "нестеров"),
-    ("27516", "Озёрский", "озёрск"),
-    ("27717", "Пионерский", "пионерский"),
-    ("27518", "Полесский", "полесск"),
-    ("27519", "Правдинский", "правдинск"),
-    ("27725", "Светловский", "светлый"),
-    ("27734", "Светлогорский", "светлогорск"),
-    ("27527", "Славский", "славск"),
-    ("27730", "Советский", "советск"),
-    ("27539", "Черняховский", "черняховск"),
-    ("27740", "Янтарный", "янтарный"),
+// Первые пять знаков ОКТМО, наименование округа, его центр и население.
+// Коды: Росстат, https://rosstat.gov.ru/storage/mediabank/pr_9-16012025.pdf#page=23
+// Население на 1 января 2025 года: Росстат, «Численность постоянного населения Российской Федерации
+// по муниципальным образованиям»; сведены в статье Википедии «Административно-территориальное деление
+// Калининградской области».
+const DISTRICTS: [(&str, &str, &str, i64); 22] = [
+    ("27701", "Городской", "калининград", 488690),
+    ("27503", "Багратионовский", "багратионовск", 33108),
+    ("27705", "Балтийский", "балтийск", 29432),
+    ("27506", "Гвардейский", "гвардейск", 28792),
+    ("27507", "Гурьевский", "гурьевск", 112558),
+    ("27709", "Гусевский", "гусев", 37175),
+    ("27510", "Зеленоградский", "зеленоградск", 39621),
+    ("27513", "Краснознаменский", "краснознаменск", 10663),
+    ("27711", "Ладушкинский", "ладушкин", 3701),
+    ("27712", "Мамоновский", "мамоново", 8391),
+    ("27514", "Неманский", "неман", 15035),
+    ("27515", "Нестеровский", "нестеров", 11437),
+    ("27516", "Озёрский", "озёрск", 12379),
+    ("27717", "Пионерский", "пионерский", 12649),
+    ("27518", "Полесский", "полесск", 16806),
+    ("27519", "Правдинский", "правдинск", 17931),
+    ("27725", "Светловский", "светлый", 27350),
+    ("27734", "Светлогорский", "светлогорск", 21354),
+    ("27527", "Славский", "славск", 15401),
+    ("27730", "Советский", "советск", 38270),
+    ("27539", "Черняховский", "черняховск", 44963),
+    ("27740", "Янтарный", "янтарный", 7198),
 ];
 
 fn district_by_code(value: &str) -> Option<usize> {
@@ -38,7 +45,7 @@ fn district_by_code(value: &str) -> Option<usize> {
         return None;
     }
     let prefix = &code[..5];
-    DISTRICTS.iter().position(|&(current, _, _)| {
+    DISTRICTS.iter().position(|&(current, _, _, _)| {
         current == prefix
             // При преобразовании городского или муниципального района в округ
             // менялся тип в третьем разряде, номер муниципалитета сохранялся.
@@ -52,7 +59,7 @@ fn district_by_name(value: &str) -> Option<usize> {
     let name = normalized.trim_start_matches("р-н.").trim_start_matches("р-н").trim()
         .trim_end_matches("муниципальный округ").trim_end_matches("городской округ")
         .trim_end_matches("муниципальный район").trim_end_matches("район").trim();
-    DISTRICTS.iter().position(|&(_, district, center)| {
+    DISTRICTS.iter().position(|&(_, district, center, _)| {
         district.to_lowercase().replace('ё', "е") == name || center.replace('ё', "е") == name
     })
 }
@@ -112,7 +119,7 @@ pub async fn stats(State(app): State<AppState>) -> ApiResult<Json<DepartmentStat
         counts[index].0 += row.try_get::<_, i64>("total")?;
         counts[index].1 += row.try_get::<_, i64>("open")?;
     }
-    let mut districts: Vec<_> = DISTRICTS.iter().zip(counts).map(|(&(prefix, name, _), (total, open))| {
+    let mut districts: Vec<_> = DISTRICTS.iter().zip(counts).map(|(&(prefix, name, _, _), (total, open))| {
         DepartmentRow { name: district_label(prefix, name), company_inn: None, total, open, closed: total - open }
     }).collect();
     districts.sort_by_key(|row| Reverse(row.total));
@@ -139,6 +146,62 @@ pub async fn stats(State(app): State<AppState>) -> ApiResult<Json<DepartmentStat
         }
     }
     Ok(Json(stats))
+}
+
+/// `GET /api/management/districts`: обращения по округам за 12 месяцев и открытые сейчас, с населением.
+pub async fn districts(State(app): State<AppState>) -> ApiResult<Json<DistrictsResponse>> {
+    let mut db = app.pool.get().await?;
+    let tx = db.build_transaction().read_only(true).isolation_level(tokio_postgres::IsolationLevel::RepeatableRead).start().await?;
+    let today = db::today_of(&tx).await?;
+    let rows = tx.query(
+        "select coalesce(h.municipality, '') as house_code, coalesce(h.territory, '') as territory,
+                coalesce(a.municipality, '') as code, coalesce(a.address, h.address, '') as address,
+                case when a.is_open then a.assignee end as assignee,
+                count(*) as total,
+                count(*) filter (where a.received > $1::date - 365 and a.received <= $1::date) as year,
+                count(*) filter (where a.is_open) as open,
+                count(*) filter (where a.is_open and s.severity >= 2) as urgent
+           from appeals a left join houses h on h.id = a.house_id
+           left join appeal_state s on s.appeal_id = a.id
+          group by 1, 2, 3, 4, 5",
+        &[&today],
+    ).await?;
+    tx.commit().await?;
+    #[derive(Default)]
+    struct Sum { total: i64, year: i64, open: i64, urgent: i64, by: BTreeMap<InspectorId, i64> }
+    let mut sums: Vec<Sum> = (0..=DISTRICTS.len()).map(|_| Sum::default()).collect();
+    for row in rows {
+        let index = district(row.try_get("house_code")?, row.try_get("territory")?,
+            row.try_get("code")?, row.try_get("address")?).unwrap_or(DISTRICTS.len());
+        let sum = &mut sums[index];
+        let open: i64 = row.try_get("open")?;
+        sum.total += row.try_get::<_, i64>("total")?;
+        sum.year += row.try_get::<_, i64>("year")?;
+        sum.open += open;
+        sum.urgent += row.try_get::<_, i64>("urgent")?;
+        if let Some(id) = row.try_get::<_, Option<InspectorId>>("assignee")?
+            && open > 0
+        {
+            *sum.by.entry(id).or_default() += open;
+        }
+    }
+    let unknown_year = sums.pop().map_or(0, |sum| sum.year);
+    let districts = DISTRICTS.iter().zip(sums).map(|(&(prefix, name, _, population), sum)| {
+        let mut inspectors: Vec<_> = sum.by.into_iter().map(|(id, open)| DistrictInspector { id, open }).collect();
+        inspectors.sort_by_key(|i| (Reverse(i.open), i.id));
+        DistrictStat {
+            code: prefix.into(),
+            name: if prefix == "27701" { "Калининград".into() } else { name.into() },
+            full_name: district_label(prefix, name),
+            population,
+            year: sum.year,
+            open: sum.open,
+            urgent: sum.urgent,
+            total: sum.total,
+            inspectors,
+        }
+    }).collect();
+    Ok(Json(DistrictsResponse { today, districts, unknown_year }))
 }
 
 #[derive(Deserialize)]
