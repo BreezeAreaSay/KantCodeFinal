@@ -73,7 +73,7 @@ pub fn LoginPage(session: Session) -> impl IntoView {
                             {staff.into_iter().map(|account| view! { <DemoAccount account=account choose=choose/> }).collect_view()}
                         </div>
                         {(!inspectors.is_empty()).then(|| view! {
-                            <details class="signin__inspectors">
+                            <details class="signin__inspectors" open>
                                 <summary>{format!("Инспекторы · {}", inspectors.len())}</summary>
                                 <div class="signin__accounts">
                                     {inspectors.into_iter().map(|account| view! { <DemoAccount account=account choose=choose/> }).collect_view()}
