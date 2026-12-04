@@ -496,6 +496,19 @@ pub fn HomePage() -> impl IntoView {
     let hl = RwSignal::new(None::<usize>);
     let filter = RwSignal::new(Filter::default());
     let all = RwSignal::new(false);
+    let query = leptos_router::hooks::use_query_map();
+    let restored_map = StoredValue::new(false);
+    Effect::new(move |_| {
+        let returning = query.with(|q| q.get_str("map_point").is_some() || q.get_str("map_house").is_some());
+        if !returning || restored_map.get_value() { return; }
+        restored_map.set_value(true);
+        if let Some(saved) = window().session_storage().ok().flatten() {
+            if let Some(value) = saved.get_item("inspector:home:filter").ok().flatten().and_then(|s| serde_json::from_str::<Filter>(&s).ok()) {
+                filter.set(value);
+            }
+            all.set(saved.get_item("inspector:home:all").ok().flatten().as_deref() == Some("true"));
+        }
+    });
     let scene = Memo::new(move |_| day(overview, scene_of).unwrap_or_default());
     let map_note = move || {
         let s = scene.get();

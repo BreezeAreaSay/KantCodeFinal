@@ -2,6 +2,7 @@
 use crate::common::{RECORDS, filled};
 use dto::{TimelineItem, TimelineKind};
 use inspector_web_ui::prelude::*;
+use leptos_router::{hooks::query_signal_with_options, NavigateOptions};
 
 /// Сколько записей видно сразу; остальные — по кнопке.
 const FIRST: usize = 20;
@@ -41,8 +42,9 @@ pub fn Feed(items: Vec<TimelineItem>, total: i64) -> impl IntoView {
     let cut = total > loaded as i64;
     let note = if cut { format!("показаны последние {loaded} из {}", format::number(total)) } else { format::count(total, RECORDS) };
     let items = StoredValue::new(items);
-    let (tab, set_tab) = signal(0usize);
-    let (all, set_all) = signal(false);
+    let (state, set_state) = query_signal_with_options::<String>("feed", NavigateOptions { replace: true, scroll: false, ..Default::default() });
+    let tab = move || state.get().as_deref().and_then(|s| s.split('-').next()).and_then(|s| s.parse::<usize>().ok()).filter(|i| *i < TABS.len()).unwrap_or(0);
+    let all = move || state.get().as_deref().is_some_and(|s| s.ends_with("-all"));
     let of_kind = move |kind: Option<TimelineKind>| items.with_value(|list| list.iter().filter(|t| kind.is_none_or(|k| t.kind == k)).cloned().collect::<Vec<_>>());
     view! {
         <section class="card">
@@ -51,21 +53,21 @@ pub fn Feed(items: Vec<TimelineItem>, total: i64) -> impl IntoView {
                 {TABS.iter().enumerate().map(|(i, t)| {
                     let n = of_kind(t.kind).len();
                     view! {
-                        <button class="tab" role="tab" aria-selected=move || (tab.get() == i).to_string()
-                            on:click=move |_| { set_tab.set(i); set_all.set(false); }>
+                        <button class="tab" role="tab" aria-selected=move || (tab() == i).to_string()
+                            on:click=move |_| { set_state.set((i != 0).then(|| i.to_string())); }>
                             {t.label}<b>{n}</b>
                         </button>
                     }
                 }).collect_view()}
             </div>
             {move || {
-                let t = &TABS[tab.get()];
+                let t = &TABS[tab()];
                 let list = of_kind(t.kind);
                 if list.is_empty() {
                     let text = if cut { format!("Среди последних {loaded} записей таких нет.") } else { t.empty.to_string() };
                     return view! { <EmptyState>{text}</EmptyState> }.into_any();
                 }
-                let shown = if all.get() { list.len() } else { list.len().min(FIRST) };
+                let shown = if all() { list.len() } else { list.len().min(FIRST) };
                 let rest = list.len() - shown;
                 let show_kind = t.kind.is_none();
                 view! {
@@ -73,7 +75,7 @@ pub fn Feed(items: Vec<TimelineItem>, total: i64) -> impl IntoView {
                         {list.into_iter().take(shown).map(|item| view! { <Entry item=item show_kind=show_kind/> }).collect_view()}
                     </ul>
                     {(rest > 0).then(|| view! {
-                        <div class="card__foot"><button class="btn btn--s" on:click=move |_| set_all.set(true)>{format!("Показать ещё {rest}")}</button></div>
+                        <div class="card__foot"><button class="btn btn--s" on:click=move |_| set_state.set(Some(format!("{}-all", tab())))>{format!("Показать ещё {rest}")}</button></div>
                     })}
                 }
                 .into_any()

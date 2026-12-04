@@ -91,6 +91,15 @@
     var selectedPoint = params.get("map_point");
     var selectedHouse = params.get("map_house");
     var restored = false;
+    function saveMapState(event) {
+      var link = event.target instanceof Element && event.target.closest(".mpop a[href]");
+      if (!link || !element.contains(link)) return;
+      try {
+        window.sessionStorage.setItem("inspector:home:filter", JSON.stringify(show));
+        window.sessionStorage.setItem("inspector:home:all", String(all));
+      } catch (_) {}
+    }
+    document.addEventListener("click", saveMapState, true);
 
     function visible(p) {
       return show[sevKey(p.severity)];
@@ -204,6 +213,7 @@
       },
       destroy: function () {
         alive = false;
+        document.removeEventListener("click", saveMapState, true);
         if (resize) resize.disconnect();
         if (map) map.remove();
         map = null;

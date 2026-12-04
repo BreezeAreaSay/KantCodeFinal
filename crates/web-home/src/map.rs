@@ -1,7 +1,7 @@
 //! Карта «Моего дня»: привязка к `js/homemap.js` (Leaflet) и блок, который держит карту, пока открыт экран.
 use inspector_web_ui::prelude::*;
 use leptos::html;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
 /// Обращение на карте. `n` — номер дела в плане, если оно там есть; `step` и `action` — шаг и кнопка этого дела.
@@ -38,7 +38,7 @@ pub struct Ring {
 }
 
 /// Что показывать: по тяжести и кольца горячих домов. Меняется нажатием на легенду.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Filter {
     pub crit: bool,
     pub ser: bool,
