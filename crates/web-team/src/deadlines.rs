@@ -69,7 +69,8 @@ impl Filter {
             Filter::All => true,
             Filter::Reply => kind == DeadlineKind::CitizenReply,
             Filter::Uk => kind == DeadlineKind::UkAnswer,
-            Filter::Knm => kind == DeadlineKind::Knm,
+            // проверки по обращениям: срок организовать проверку и назначенное мероприятие
+            Filter::Knm => matches!(kind, DeadlineKind::OrganizeInspection | DeadlineKind::Knm),
             Filter::Prescription => matches!(
                 kind,
                 DeadlineKind::PrescriptionDeadline | DeadlineKind::PrescriptionCheck
@@ -109,6 +110,15 @@ fn kind_view(kind: DeadlineKind) -> (&'static str, &'static str, [&'static str; 
             ["ответ заявителю", "ответа заявителям", "ответов заявителям"],
         ),
         DeadlineKind::UkAnswer => ("mail", "ответ УК", ["ответ УК", "ответа УК", "ответов УК"]),
+        DeadlineKind::OrganizeInspection => (
+            "calendar",
+            "организовать проверку",
+            [
+                "срок организации проверки",
+                "срока организации проверки",
+                "сроков организации проверки",
+            ],
+        ),
         DeadlineKind::Knm => (
             "flag",
             "проверка",

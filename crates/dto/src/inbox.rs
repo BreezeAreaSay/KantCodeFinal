@@ -6,6 +6,16 @@ use serde::{Deserialize, Serialize};
 use crate::common::{AppealId, InspectorId, Severity, UkRef};
 
 wire_enum! {
+    /// Этап обращения: у кого оно сейчас.
+    pub enum AppealStage {
+        /// У администратора: запросы в УК и администрацию, ожидание ответов. Инспектору срок проверки не показывается.
+        Admin = "admin",
+        /// Передано инспектору: лежит в его очереди и в «Моём дне».
+        Inspector = "inspector",
+    }
+}
+
+wire_enum! {
     /// Колонка «Входящих».
     pub enum InboxPhase {
         /// Поступило: запросов ещё нет.

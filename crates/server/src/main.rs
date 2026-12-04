@@ -46,6 +46,7 @@ use axum::Router;
 use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post};
 use inspector_domain::ProblemTypes;
+use inspector_domain::calendar::{self, Calendar};
 use tower_http::compression::CompressionLayer;
 
 use crate::app::{App, AppState};
@@ -77,6 +78,14 @@ fn app(pool_size: usize) -> Result<App, String> {
         ProblemTypes::from_path(&config)
     } else {
         ProblemTypes::load_default()
+    }
+    .map_err(|e| e.to_string())?;
+    // производственный календарь нужен срокам УК; плохой файл — отказ запуска, а не ошибка посреди запроса
+    let holidays = settings.root.join("config").join("holidays.json");
+    if holidays.is_file() {
+        Calendar::from_path(&holidays).map(calendar::install)
+    } else {
+        calendar::init()
     }
     .map_err(|e| e.to_string())?;
     let pool = db::pool(settings.database_url(), pool_size)?;
@@ -144,6 +153,7 @@ async fn recompute_all(app: &App) -> Result<i64, String> {
         .get()
         .await
         .map_err(|e| format!("нет соединения с базой: {e}"))?;
+    db::migrate(&client).await.map_err(failed)?;
     let tx = client.transaction().await.map_err(|e| e.to_string())?;
     let today = db::today_of(&tx).await.map_err(failed)?;
     let n = recompute::recompute(&tx, app, None, today)
@@ -162,11 +172,13 @@ async fn recompute_if_stale(app: &App) -> Result<(), String> {
         .get()
         .await
         .map_err(|e| format!("нет соединения с базой: {e}"))?;
+    db::migrate(&client).await.map_err(failed)?;
     let today = db::today_of(&client).await.map_err(failed)?;
+    // строка без срока инспектора посчитана до его появления: её тоже досчитываем
     let stale: i64 = db::one(
         &client,
         "select count(*) n from appeals a left join appeal_state s on s.appeal_id = a.id
-           where a.is_open and (s.appeal_id is null or s.as_of <> $1)",
+           where a.is_open and (s.appeal_id is null or s.as_of <> $1 or s.inspect_due is null)",
         &[&today],
     )
     .await

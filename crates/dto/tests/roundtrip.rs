@@ -27,6 +27,7 @@ fn queue_item_json() -> Value {
         "text": "Нет отопления в подъезде, телефоны УК не отвечают…",
         "problem": {"code": "no_heating", "label": "Нет отопления"},
         "score": 120, "severity": 3, "severity_label": "авария или угроза жизни", "days_left": 2, "reply_due": "2026-11-19",
+        "inspect_due": "2026-10-25", "inspect_days_left": -23,
         "reasons": [
             {"code": "severity", "text": "Нет отопления: авария или угроза жизни", "points": 60},
             {"code": "norm", "text": "Норматив устранения — 1 сутки, с обращения прошло 28 дней", "points": 20},
@@ -46,6 +47,7 @@ fn queue_item_bare_json() -> Value {
         "id": 46001, "received": "2026-11-10", "source": "ввод вручную", "address": null, "house_id": null, "territory": null,
         "topic": null, "text": "Во дворе не убирают", "problem": {"code": "topic", "label": "Иное"},
         "score": -5, "severity": 0, "severity_label": "справочный вопрос", "days_left": -3, "reply_due": "2026-12-10",
+        "inspect_due": "2026-12-05", "inspect_days_left": 18,
         "reasons": [{"code": "severity", "text": "Иное: справочный вопрос", "points": 15}, {"code": "manual", "text": "Приоритет изменён инспектором", "points": -20}],
         "uk_status": "нет запроса", "citizen_status": "промежуточный ответ", "uk_due": null, "knm_date": "2026-11-25", "assignee": null,
         "uk": null, "brief": {"kind": "flag", "text": "Номер дома не указан"}
@@ -115,11 +117,12 @@ fn appeal_json() -> Value {
     json!({
         "id": 45062, "received": "2026-10-20", "source": "ПОС", "subject": "Многоквартирные дома", "topic": "Отопление",
         "address": "ул. Киевская, д. 103", "apartment": "12", "applicant": "Иванов Иван Иванович",
-        "description": "Нет отопления в подъезде, телефоны УК не отвечают.", "answer": null, "is_open": true, "assignee": 11,
+        "description": "Нет отопления в подъезде, телефоны УК не отвечают.", "answer": null, "is_open": true, "assignee": 11, "stage": "inspector",
         "problem": {"code": "no_heating", "label": "Нет отопления", "severity": 3, "norm_days": 1, "norm_text": "не более суток",
                     "norm_verified": true, "norm_source": "Постановление Правительства № 354", "apartment": true, "matched_by": "сохранено",
                     "matched_fragment": "", "determined_by": "модель", "about": "отсутствия отопления в подъезде"},
         "state": {"score": 120, "severity": 3, "severity_label": "авария или угроза жизни", "days_left": 2, "reply_due": "2026-11-19",
+                  "inspect_due": "2026-10-25", "inspect_days_left": -23,
                   "reasons": [{"code": "severity", "text": "Нет отопления: авария или угроза жизни", "points": 60}],
                   "uk_status": "ответа нет, срок вышел", "citizen_status": "нет ответа", "uk_due": "2026-11-16", "knm_date": null},
         "hints": [
@@ -146,7 +149,7 @@ fn appeal_json() -> Value {
 fn appeal_closed_json() -> Value {
     json!({
         "id": 17, "received": "2023-01-09", "source": "ПОС", "subject": null, "topic": null, "address": null, "apartment": null,
-        "applicant": null, "description": "Не вывозят мусор.", "answer": "Вывоз мусора восстановлен.", "is_open": false, "assignee": null,
+        "applicant": null, "description": "Не вывозят мусор.", "answer": "Вывоз мусора восстановлен.", "is_open": false, "assignee": null, "stage": "inspector",
         "problem": {"code": "topic", "label": "Иное", "severity": 1, "norm_days": null, "norm_text": "", "norm_verified": false,
                     "norm_source": "", "apartment": false, "matched_by": "тема", "matched_fragment": "", "determined_by": null, "about": null},
         "state": null, "hints": [], "events": [], "house": null, "house_timeline": [], "related_open": [], "next_step": null
@@ -188,7 +191,7 @@ macro_rules! check_enum {
 fn enums_keep_wire_values() {
     check_enum!(UkStatus, ["нет запроса", "письмо направлено", "ждём ответ", "ответа нет, срок вышел", "устранено", "не устранено"]);
     check_enum!(CitizenStatus, ["нет ответа", "промежуточный ответ", "итоговый ответ"]);
-    check_enum!(DeadlineKind, ["ответ заявителю", "ответ УК", "контрольное мероприятие", "срок предписания", "проверка предписания"]);
+    check_enum!(DeadlineKind, ["ответ заявителю", "ответ УК", "организовать проверку", "контрольное мероприятие", "срок предписания", "проверка предписания"]);
     check_enum!(VisitKind, ["проверка предписания", "контрольное мероприятие"]);
     check_enum!(TimelineKind, ["обращение", "действие", "дело", "предписание"]);
     check_enum!(EventType, ["uk_request_sent", "uk_letter_sent", "uk_answered", "citizen_answered", "knm_planned",
@@ -540,6 +543,12 @@ fn company() {
 fn deadlines() {
     let by_appeal: DeadlineItem = assert_roundtrip(deadline_appeal_json());
     assert_eq!((by_appeal.kind, by_appeal.appeal_id, by_appeal.demo), (DeadlineKind::UkAnswer, Some(45062), None));
+    // срок инспектора: новый вид, у него тоже номер обращения, а полей предписания нет
+    let inspect: DeadlineItem = assert_roundtrip(json!({
+        "date": "2026-11-22", "kind": "организовать проверку", "appeal_id": 45063, "address": "ул. Ленина, д. 15", "assignee": 11,
+        "title": "Уборка подъезда", "overdue": false, "days": 5}));
+    assert_eq!((inspect.kind, inspect.appeal_id, inspect.prescription_id), (DeadlineKind::OrganizeInspection, Some(45063), None));
+    assert_eq!(DeadlineKind::OrganizeInspection.label(), "организовать проверку");
     let by_prescription: DeadlineItem = assert_roundtrip(deadline_prescription_json());
     assert_eq!((by_prescription.prescription_id.as_deref(), by_prescription.house_id, by_prescription.days), (Some("ПР-2026-0388"), Some(8530), -7));
 

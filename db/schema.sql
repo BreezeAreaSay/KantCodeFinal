@@ -63,7 +63,10 @@ create table if not exists appeal_state (
     reasons jsonb not null,
     uk_status text not null default 'нет запроса',
     citizen_status text not null default 'нет ответа',
-    uk_due date, knm_date date
+    uk_due date, knm_date date,
+    -- срок инспектора: к этой дате нужно организовать контрольное мероприятие; пусто только у строк,
+    -- посчитанных до появления срока (сервер при запуске добавляет колонку и досчитывает открытые обращения)
+    inspect_due date
 );
 create index if not exists appeal_state_score on appeal_state (score desc, appeal_id);
 

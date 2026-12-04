@@ -1,4 +1,4 @@
-//! Сроки одним списком: ответы заявителям и УК, контрольные мероприятия, предписания.
+//! Сроки одним списком: ответы заявителям и УК, организация проверки, контрольные мероприятия, предписания.
 
 use axum::Json;
 use axum::extract::State;
@@ -23,7 +23,8 @@ pub async fn deadline_items(
     // специалиста № 0 нет: такой номер, как и пустой, значит «все»
     let assignee = assignee.filter(|&a| a != 0);
     let mut items = Vec::new();
-    const APPEALS: &str = "select a.id, a.address, a.received, a.assignee, a.problem_code, a.subsubject, s.uk_due, s.knm_date, s.citizen_status
+    // только обращения этапа «у инспектора»: у обращения на этапе администратора срока проверки инспектору нет
+    const APPEALS: &str = "select a.id, a.address, a.received, a.assignee, a.problem_code, a.subsubject, s.uk_due, s.knm_date, s.inspect_due, s.citizen_status
         from appeal_state s join appeals a on a.id = s.appeal_id where a.is_open and a.stage = 'inspector' ";
     let appeals = match &assignee {
         Some(a) => db::rows(db, &format!("{APPEALS}and a.assignee = $1"), &[a]).await?,
@@ -47,6 +48,19 @@ pub async fn deadline_items(
                 days: (date - today).num_days() as i32,
             })
         };
+        // срок инспектора: пока проверка не назначена; назначена — в списке остаётся сама проверка
+        let knm: Option<NaiveDate> = r.try_get("knm_date")?;
+        if knm.is_none() {
+            let inspect = app.inspect_due(
+                r.try_get("inspect_due")?,
+                received,
+                code,
+                r.try_get("subsubject")?,
+            );
+            if near(inspect) {
+                items.push(item(inspect, DeadlineKind::OrganizeInspection)?);
+            }
+        }
         let reply = app.reply_due(received);
         if r.try_get::<_, &str>("citizen_status")? != "итоговый ответ" && near(reply) {
             items.push(item(reply, DeadlineKind::CitizenReply)?);
@@ -57,10 +71,7 @@ pub async fn deadline_items(
         {
             items.push(item(due, DeadlineKind::UkAnswer)?);
         }
-        if let Some(knm) = r
-            .try_get::<_, Option<NaiveDate>>("knm_date")?
-            .filter(|&d| near(d))
-        {
+        if let Some(knm) = knm.filter(|&d| near(d)) {
             items.push(item(knm, DeadlineKind::Knm)?);
         }
     }
