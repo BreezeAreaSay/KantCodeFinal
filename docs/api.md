@@ -290,7 +290,7 @@ POST /api/appeals/{id}/events
 - `plan` — дела на сегодня по порядку: `{code, title, about, why, appeal_id, severity, days_left, done}`. Сверху — сделанное сегодня этим специалистом (`done: true`, `code` — вид действия из журнала), дальше — открытые дела: шаг тот же, что `next_step` карточки (`uk_request`, `choose_uk`, `uk_answered`, `knm_planned`, `citizen_answer`, `closed`), и `visits` — выезды дня (после третьего дела). В план идёт авария, срок ответа через 2 дня и меньше, ответ УК с подошедшим сроком, «назначить проверку» и «закрыть»; не больше 8 открытых дел.
 - `plan_rest` — сколько открытых обращений в план не попало.
 - `map` — открытые обращения специалиста с координатами дома: `{appeal_id, severity, lat, lon}`; `hot_points` — координаты домов из `hot_houses`.
-- `batches` — до трёх групп обращений без запроса в УК на одну компанию (или один дом, если компании нет): `{title, appeal_ids, addresses}`.
+- `batches` — до трёх групп обращений без запроса в УК на одну компанию дома: `{title, appeal_ids, addresses}`; общий запрос по группе — `POST /api/letters/batch` с телом `{"appeal_ids": [...]}`, ответ как у черновика письма; отправку отмечают `uk_request_sent` в каждом обращении.
 - `week` — сроки специалиста на 7 дней после сегодня: `{day, n}`.
 - `since` — за вчера и сегодня: `{new_appeals, new_urgent, uk_answers, assigned, closed}`.
 - `result` — за 7 дней по действиям специалиста: `{uk_answered, uk_fixed, uk_requests, knm_planned, closed}`.

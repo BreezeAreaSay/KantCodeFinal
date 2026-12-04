@@ -190,6 +190,46 @@ fn StartPicker(start: RwSignal<Option<StartPlace>>, round_trip: RwSignal<bool>, 
         found.set(None);
         text.set(String::new());
     };
+    // «Я здесь»: место по геолокации телефона или ноутбука. Браузер спросит разрешение; работает только по https.
+    let locating = RwSignal::new(false);
+    let locate_error = RwSignal::new(None::<String>);
+    let locate = move |_| {
+        locate_error.set(None);
+        let geo = js_sys::Reflect::get(&window().navigator(), &wasm_bindgen::JsValue::from_str("geolocation")).ok().filter(|g| g.is_object());
+        let Some(geo) = geo else {
+            locate_error.set(Some("Браузер не умеет определять местоположение — введите адрес".into()));
+            return;
+        };
+        let Ok(get) = js_sys::Reflect::get(&geo, &wasm_bindgen::JsValue::from_str("getCurrentPosition")).map(wasm_bindgen::JsCast::unchecked_into::<js_sys::Function>) else { return };
+        locating.set(true);
+        let ok = wasm_bindgen::closure::Closure::once_into_js(move |pos: wasm_bindgen::JsValue| {
+            let coords = js_sys::Reflect::get(&pos, &"coords".into()).unwrap_or_default();
+            let num = |k: &str| js_sys::Reflect::get(&coords, &k.into()).ok().and_then(|v| v.as_f64());
+            locating.try_set(false);
+            if let (Some(lat), Some(lon)) = (num("latitude"), num("longitude")) {
+                let place = StartPlace { label: "Моё местоположение".into(), lat, lon };
+                save_start(Some(&place));
+                start.try_set(Some(place));
+                editing.try_set(false);
+            }
+        });
+        let fail = wasm_bindgen::closure::Closure::once_into_js(move |e: wasm_bindgen::JsValue| {
+            let code = js_sys::Reflect::get(&e, &"code".into()).ok().and_then(|v| v.as_f64()).unwrap_or(0.0);
+            locating.try_set(false);
+            locate_error.try_set(Some(if code == 1.0 {
+                "Браузер не дал доступ к местоположению: разрешите его в адресной строке или введите адрес".into()
+            } else {
+                "Не удалось определить местоположение — введите адрес".into()
+            }));
+        });
+        let options = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&options, &"enableHighAccuracy".into(), &true.into());
+        let _ = js_sys::Reflect::set(&options, &"timeout".into(), &15000.into());
+        if get.call3(&geo, &ok, &fail, &options).is_err() {
+            locating.set(false);
+            locate_error.set(Some("Не удалось определить местоположение — введите адрес".into()));
+        }
+    };
     view! {
         <section class="card start" aria-label="Откуда выезжаю">
             <div class="start__row">
@@ -201,8 +241,12 @@ fn StartPicker(start: RwSignal<Option<StartPlace>>, round_trip: RwSignal<bool>, 
                 {move || start.get().is_some().then(|| view! {
                     <button class="btn btn--s btn--ghost" on:click=move |_| { save_start(None); start.set(None); }>"Сбросить"</button>
                 })}
+                <button class="btn btn--s" disabled=move || locating.get() on:click=locate title="Определить по геолокации устройства">
+                    <Icon name="map-pinned"/>{move || if locating.get() { "Определяю…" } else { "Я здесь" }}
+                </button>
                 <button class="btn btn--s" on:click=move |_| editing.update(|e| *e = !*e)>{move || if editing.get() { "Отмена" } else { "Изменить" }}</button>
             </div>
+            {move || locate_error.get().map(|e| view! { <p class="start__hint">{e}</p> })}
             <Show when=move || editing.get()>
                 <form class="start__search" on:submit=move |e| { e.prevent_default(); search(); }>
                     <input class="input" type="text" autocomplete="off" placeholder="Где вы сейчас: улица и дом, например «Ленинский проспект, 1»"

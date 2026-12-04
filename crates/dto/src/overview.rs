@@ -38,7 +38,7 @@ pub struct Overview {
     /// Координаты горячих домов (`hot_houses`), у которых они есть.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hot_points: Vec<HotPoint>,
-    /// Обращения без запроса в УК, которые можно закрыть одним письмом: одна компания или один дом.
+    /// Обращения без запроса в УК, которые можно закрыть одним письмом: одна и та же компания дома.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub batches: Vec<Batch>,
     /// Сроки специалиста на семь дней после сегодня, по дням.
@@ -120,7 +120,7 @@ pub struct HotPoint {
 /// Несколько обращений, по которым хватит одного запроса.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Batch {
-    /// Название компании или адрес дома.
+    /// Название компании.
     pub title: String,
     /// Обращения, первое — с наибольшим баллом.
     pub appeal_ids: Vec<AppealId>,

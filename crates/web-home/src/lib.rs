@@ -4,7 +4,7 @@
 mod map;
 
 use chrono::{Datelike, NaiveDate};
-use dto::{Batch, HotHouse, InspectorId, Overview, OverviewQuery, PlanItem, Since, WeekDay, WeekResult};
+use dto::{Batch, BatchDraftBody, EventType, HotHouse, InspectorId, LetterDraft, NewEventBody, Overview, OverviewQuery, PlanItem, Since, WeekDay, WeekResult};
 use inspector_web_ui::prelude::*;
 use map::{Dot, Filter, HomeMap, Ring, Scene};
 
@@ -254,36 +254,137 @@ fn result_tile(r: Option<&WeekResult>) -> impl IntoView + use<> {
     }
 }
 
-fn batch_tile(b: Option<&Batch>) -> impl IntoView + use<> {
-    let body = match b.cloned() {
-        Some(b) => {
-            let n = b.appeal_ids.len() as i64;
-            let small = if b.addresses.len() <= 1 {
-                "по одному дому".to_string()
-            } else {
-                format!("на {}", format::company_short(&b.title))
-            };
-            let places = b.addresses.iter().map(|a| format::address_short(a)).collect::<Vec<_>>().join(", ");
-            let first = routes::appeal(b.appeal_ids[0]);
-            view! {
-                <div class="tile__big">{format::number(n)}<small>{format!("{} {small}", format::plural(n, format::APPEALS))}</small></div>
-                <div class="tile__text">{format!("{places}: хватит одного запроса")}</div>
-                <A href=first attr:class="tile__link">"Открыть первое →"</A>
-            }
-            .into_any()
+/// «Одним письмом»: несколько обращений на одну УК. Кнопка собирает общий запрос, его можно открыть в почте
+/// или скопировать, а отправку отметить сразу во всех обращениях группы.
+#[component]
+fn BatchTile(batch: Option<Batch>) -> impl IntoView {
+    let Some(b) = batch else {
+        return view! {
+            <section class="card tile">
+                <div class="tile__label"><Icon name="shuffle" class="icon--s"/>"Одним письмом"</div>
+                <div class="tile__big">"—"<small>"совпадений нет"</small></div>
+                <div class="tile__text">"Если у вас несколько обращений без запроса на одну УК, они появятся здесь"</div>
+            </section>
         }
-        None => view! {
-            <div class="tile__big">"—"<small>"совпадений нет"</small></div>
-            <div class="tile__text">"Если на одну УК или один дом у вас несколько обращений без запроса, они появятся здесь"</div>
-        }
-        .into_any(),
+        .into_any();
     };
+    let app = use_app();
+    let n = b.appeal_ids.len() as i64;
+    let company = format::company_short(&b.title);
+    let places = b.addresses.iter().map(|a| format::address_short(a)).collect::<Vec<_>>().join(", ");
+    let ids = StoredValue::new(b.appeal_ids.clone());
+    let open = RwSignal::new(false);
+    let letter = RwSignal::new(None::<LetterDraft>);
+    let load_error = RwSignal::new(None::<String>);
+    let copied = RwSignal::new(None::<&'static str>);
+    let save = Mutation::new();
+
+    let start = move |_| {
+        open.set(true);
+        letter.set(None);
+        load_error.set(None);
+        copied.set(None);
+        let body = BatchDraftBody { appeal_ids: ids.get_value() };
+        leptos::task::spawn_local(async move {
+            match api::post::<LetterDraft, _>("/api/letters/batch", &body).await {
+                Ok(l) => {
+                    letter.try_set(Some(l));
+                }
+                Err(e) => {
+                    load_error.try_set(Some(e.message));
+                }
+            }
+        });
+    };
+    let copy = move || {
+        let text = letter.get_untracked().map(|l| l.body).unwrap_or_default();
+        leptos::task::spawn_local(async move {
+            let ok = copy_to_clipboard(&text).await;
+            copied.try_set(Some(if ok { "Текст скопирован — вставьте его в письмо" } else { "Буфер обмена недоступен: выделите текст и нажмите Ctrl+C" }));
+        });
+    };
+    let mailto = move || {
+        let l = letter.get().unwrap_or_else(|| LetterDraft {
+            kind: dto::DraftKind::UkRequest,
+            to_name: String::new(),
+            to_email: String::new(),
+            subject: String::new(),
+            body: String::new(),
+            due_date: None,
+            apartment_included: false,
+            check: Vec::new(),
+            to_inn: None,
+        });
+        format!(
+            "mailto:{}?subject={}",
+            String::from(js_sys::encode_uri(l.to_email.trim())),
+            String::from(js_sys::encode_uri_component(&l.subject))
+        )
+    };
+    let send = move |_| {
+        let Some(l) = letter.get_untracked() else { return };
+        let author = app.inspector.get_untracked();
+        let list = ids.get_value();
+        let count = list.len() as i64;
+        save.run(
+            async move {
+                for id in &list {
+                    let payload = serde_json::json!({
+                        "body": l.body, "to_email": l.to_email, "to_name": l.to_name, "uk_inn": l.to_inn, "batch": list,
+                    });
+                    let event = NewEventBody { r#type: EventType::UkRequestSent, payload, author: Some(author) };
+                    api::post::<serde_json::Value, _>(&format!("/api/appeals/{id}/events"), &event).await?;
+                }
+                Ok(())
+            },
+            move |()| {
+                save.toaster.show(format!("Общий запрос отмечен отправленным в {}", format::count(count, format::APPEALS)));
+                open.set(false);
+            },
+        );
+    };
+
+    let title = Signal::derive(move || format!("Общий запрос в {company}"));
+    let footer = move || {
+        view! {
+            <span class="modal__note" aria-live="polite">
+                {move || save.error.get().or_else(|| copied.get().map(str::to_string)).unwrap_or_else(|| "Письмо уходит из вашей почты: здесь только отметка об отправке".to_string())}
+            </span>
+            <a class="btn" href=mailto on:click=move |_| copy()><Icon name="mail"/>"Открыть в почте"</a>
+            <button class="btn" disabled=move || letter.with(Option::is_none) on:click=move |_| copy()><Icon name="copy"/>"Скопировать текст"</button>
+            <button class="btn btn--primary" disabled=move || letter.with(Option::is_none) || save.busy.get() on:click=send>
+                {move || if save.busy.get() { "Сохраняем…".to_string() } else { format!("Отметить отправленным в {}", format::count(n, format::APPEALS)) }}
+            </button>
+        }
+    };
+
     view! {
         <section class="card tile">
             <div class="tile__label"><Icon name="shuffle" class="icon--s"/>"Одним письмом"</div>
-            {body}
+            <div class="tile__big">{format::number(n)}<small>{format!("{} на {}", format::plural(n, format::APPEALS), format::company_short(&b.title))}</small></div>
+            <div class="tile__text">{format!("{places}: хватит одного запроса")}</div>
+            <button class="btn btn--s tile__btn" on:click=start><Icon name="mail"/>"Собрать общий запрос"</button>
         </section>
+        <Modal open=open title=title wide=true footer=footer>
+            {move || match (letter.get(), load_error.get()) {
+                (_, Some(e)) => view! { <ErrorBox message=e/> }.into_any(),
+                (None, None) => view! { <Loading text="Собираю письмо…"/> }.into_any(),
+                (Some(l), None) => view! {
+                    <div class="batch">
+                        <div class="batch__to">
+                            <span class="field__label">"Кому"</span>
+                            <span>{l.to_name.clone()}{(!l.to_email.is_empty()).then(|| format!(" · {}", l.to_email))}</span>
+                            {l.to_email.is_empty().then(|| view! { <span class="field__hint">"Почты компании нет в справочнике: адрес впишите в почте сами"</span> })}
+                        </div>
+                        <div class="batch__to"><span class="field__label">"Тема"</span><span>{l.subject.clone()}</span></div>
+                        <textarea class="textarea batch__body" readonly rows="16">{l.body.clone()}</textarea>
+                        {(!l.check.is_empty()).then(|| view! { <span class="field__hint">{format!("Проверьте текст: {}", l.check.join(", "))}</span> })}
+                    </div>
+                }.into_any(),
+            }}
+        </Modal>
     }
+    .into_any()
 }
 
 fn hot_tile(h: Option<&HotHouse>) -> impl IntoView + use<> {
@@ -449,7 +550,7 @@ pub fn HomePage() -> impl IntoView {
                             </section>
                             <div class="tiles">
                                 {move || day(overview, |o| result_tile(o.result.as_ref()))}
-                                {move || day(overview, |o| batch_tile(o.batches.first()))}
+                                {move || day(overview, |o| view! { <BatchTile batch=o.batches.first().cloned()/> })}
                                 {move || day(overview, |o| hot_tile(o.hot_houses.first()))}
                             </div>
                         </div>

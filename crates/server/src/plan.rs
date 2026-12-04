@@ -244,13 +244,13 @@ pub async fn extra(
         hot_points.push(HotPoint { house_id: r.try_get("id")?, lat: r.try_get("lat")?, lon: r.try_get("lon")? });
     }
 
-    // одним письмом: без запроса в УК, одна компания (или один дом, если компании нет)
+    // одним письмом: без запроса в УК, одна и та же компания дома
     let mut groups: Vec<(String, Batch)> = Vec::new();
     for item in items.iter().filter(|i| i.uk_status.as_str() == "нет запроса") {
         let (key, title) = match (&item.uk, item.house_id) {
             (Some(uk), _) => (format!("uk:{}", uk.inn), uk.name.clone()),
-            (None, Some(h)) => (format!("house:{h}"), item.address.clone().unwrap_or_default()),
-            (None, None) => continue,
+            // без УК общий запрос не отправить: такие обращения сюда не попадают
+            (None, _) => continue,
         };
         let address = item.address.clone().unwrap_or_default();
         match groups.iter_mut().find(|(k, _)| *k == key) {

@@ -3,8 +3,8 @@
 
 use axum::Json;
 use axum::extract::{Path, State};
-use inspector_domain::letters::{self, CitizenKind, Letter, LetterKind, Uk};
-use inspector_dto::{CitizenAnswerDraft, CitizenAnswerKind, Draft, DraftKind, LetterDraft};
+use inspector_domain::letters::{self, BatchItem, CitizenKind, Letter, LetterKind, Uk};
+use inspector_dto::{BatchDraftBody, CitizenAnswerDraft, CitizenAnswerKind, Draft, DraftKind, LetterDraft};
 
 use crate::app::AppState;
 use crate::appeal::{appeal_detail, earliest_knm};
@@ -187,5 +187,54 @@ mod tests {
         assert_eq!(request.uk_inn, None);
         // вид письма со значением по умолчанию пустым быть не может
         assert!(parse_body(&Body::parse(br#"{"kind": null}"#).expect("объект")).is_err());
+    }
+}
+
+/// `POST /api/letters/batch`: общий запрос в одну управляющую компанию по нескольким обращениям.
+/// Отправку отмечают как обычно — действием `uk_request_sent` в каждом обращении.
+pub async fn batch_draft(State(app): State<AppState>, Json(body): Json<BatchDraftBody>) -> ApiResult<Json<LetterDraft>> {
+    if body.appeal_ids.len() < 2 {
+        return Err(ApiError::bad_request("Для общего запроса нужно хотя бы два обращения"));
+    }
+    if body.appeal_ids.len() > 30 {
+        return Err(ApiError::bad_request("В одном запросе — не больше 30 обращений"));
+    }
+    let db = app.pool.get().await?;
+    let today = db::today_of(&db).await?;
+    let mut items = Vec::new();
+    let mut company: Option<(String, Uk)> = None;
+    for &id in &body.appeal_ids {
+        let d = appeal_detail(&db, &app, id).await?;
+        if !d.is_open {
+            return Err(ApiError::bad_request(format!("Обращение № {id} уже закрыто")));
+        }
+        let Some(uk) = d.house.as_ref().and_then(|h| h.uk.as_ref()) else {
+            return Err(ApiError::bad_request(format!("У дома обращения № {id} не найдена управляющая компания")));
+        };
+        match &company {
+            Some((inn, _)) if *inn != uk.inn => {
+                return Err(ApiError::bad_request("Обращения относятся к разным управляющим компаниям"));
+            }
+            Some(_) => {}
+            None => company = Some((uk.inn.clone(), Uk { name: Some(uk.name.clone()), email: uk.email.clone() })),
+        }
+        let problem = app.types.describe(&d.problem.code, d.topic.as_deref().unwrap_or(""));
+        let house_address = d.house.as_ref().map_or("", |h| h.address.as_str());
+        let address = match d.address.as_deref() {
+            Some(own) if !own.is_empty() && (own.contains(", д. ") || house_address.is_empty()) => own,
+            _ => house_address,
+        };
+        let place = match d.apartment.as_deref().filter(|a| !a.is_empty()) {
+            Some(apartment) if problem.apartment => format!("{address}, кв. {apartment}"),
+            _ => address.to_string(),
+        };
+        let about = d.problem.about.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| problem.request.about.clone());
+        items.push(BatchItem { about, place, attachments: problem.request.attachments.clone() });
+    }
+    let (inn, uk) = company.ok_or_else(|| ApiError::bad_request("Нет обращений"))?;
+    let letter = letters::uk_request_batch(&items, Some(&uk), today, app.types.cfg().uk_answer_days);
+    match letter_draft(letter, Some(inn)) {
+        Draft::Letter(l) => Ok(Json(l)),
+        Draft::CitizenAnswer(_) => Err(ApiError::internal("общий запрос собрался не письмом")),
     }
 }
