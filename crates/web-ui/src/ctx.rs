@@ -61,6 +61,7 @@ pub struct App {
 pub struct QueuePosition {
     pub pages: u32,
     pub scroll_top: i32,
+    pub selected: Option<i64>,
 }
 
 fn storage() -> Option<web_sys::Storage> {

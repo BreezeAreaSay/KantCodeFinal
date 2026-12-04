@@ -75,9 +75,9 @@ pub(crate) fn Head(appeal: Appeal) -> impl IntoView {
                 }}
                 {inspect.map(|chip| match chip {
                     InspectChip::Due(date, days) => view! {
-                        <span class=due_chip_class(days)>
+                        <span class=due_chip_class(days) title=format::inspect_due_hint(date, days)>
                             <Icon name="calendar" class="icon--s"/>
-                            {format!("проверку организовать до {} · {}", format::date_words(date), format::days_left_short(days))}
+                            {format::due_phrase("проверка", days)}
                         </span>
                     }.into_any(),
                     InspectChip::Planned(date) => view! {
@@ -88,9 +88,9 @@ pub(crate) fn Head(appeal: Appeal) -> impl IntoView {
                     }.into_any(),
                 })}
                 {due.map(|(date, days)| view! {
-                    <span class=due_chip_class(days)>
+                    <span class=due_chip_class(days) title=format::reply_due_hint(date, days)>
                         <Icon name="clock" class="icon--s"/>
-                        {format!("ответ заявителю до {} · {}", format::date_words(date), format::days_left_short(days))}
+                        {format::reply_phrase(days)}
                     </span>
                 })}
                 {place}

@@ -31,6 +31,7 @@ fn headline(r: &ImportResponse) -> String {
 
 /// Строка-ссылка на добавленное обращение.
 fn top_row(app: App, it: QueueItem) -> impl IntoView {
+    let here = routes::here();
     let address = it.address.as_deref().map(format::address_short).unwrap_or_else(|| "адрес не указан".to_string());
     let meta = match it.assignee {
         Some(a) => format!("{address} · {}", app.inspector_name(a)),
@@ -38,7 +39,7 @@ fn top_row(app: App, it: QueueItem) -> impl IntoView {
     };
     view! {
         <li>
-            <a class="row" href=routes::appeal(it.id) on:click=move |_| app.import_open.set(false)>
+            <a class="row" href=move || routes::with_back(&routes::appeal(it.id), &here.get()) on:click=move |_| app.import_open.set(false)>
                 <div class="row__title"><SeverityDot severity=it.severity.get() label=it.severity_label/><span>{it.problem.label}</span></div>
                 <div class="row__meta">{meta}</div>
                 <div class="row__side"><DueChip days=i64::from(it.days_left)/><Icon name="chevron-right"/></div>

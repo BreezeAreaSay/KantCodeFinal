@@ -80,7 +80,7 @@ fn Related(appeal: Appeal) -> impl IntoView {
                                 };
                                 view! {
                                     <li>
-                                        <A href=routes::appeal(r.id)>{format!("№ {}", r.id)}</A>
+                                        <A href=move || routes::with_back(&routes::appeal(r.id), &here.get())>{format!("№ {}", r.id)}</A>
                                         {format!(" «{}» — {state}", r.problem.label)}
                                     </li>
                                 }
@@ -239,7 +239,7 @@ fn House(appeal: Appeal) -> impl IntoView {
                 // выдуманные для показа предписания помечены «демо»
                 let demo = (t.demo == Some(true)).then(|| view! { " "<DemoTag/> });
                 let what = match t.appeal_id {
-                    Some(id) => view! { <A href=routes::appeal(id)>{what}</A>{demo} }.into_any(),
+                    Some(id) => view! { <A href=move || routes::with_back(&routes::appeal(id), &here.get())>{what}</A>{demo} }.into_any(),
                     None => view! { <span>{what}{demo}</span> }.into_any(),
                 };
                 view! { <li><time>{date}</time>{what}</li> }

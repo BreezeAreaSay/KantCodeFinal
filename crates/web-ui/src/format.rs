@@ -97,14 +97,27 @@ pub fn days_left_short(days: i64) -> String {
     }
 }
 
-/// То же для плашки «ответить …»: «ответить сегодня», «ответить за 3 дня», «срок вышел 2 дня назад».
-pub fn reply_phrase(days: i64) -> String {
-    match days {
-        d if d < 0 => format!("срок вышел {} назад", count(-d, DAYS)),
-        0 => "ответить сегодня".into(),
-        1 => "ответить завтра".into(),
-        d => format!("ответить за {}", count(d, DAYS)),
-    }
+/// Компактная подпись срока в формате очереди.
+pub fn due_phrase(kind: &str, days: i64) -> String {
+    let when = match days {
+        d if d < 0 => format!("−{} дн.", d.unsigned_abs()),
+        0 => "сегодня".into(),
+        1 => "завтра".into(),
+        d => format!("{d} дн."),
+    };
+    format!("{kind} · {when}")
+}
+
+pub fn reply_phrase(days: i64) -> String { due_phrase("ответ", days) }
+
+/// Дата и полная формулировка срока ответа.
+pub fn reply_due_hint(due: NaiveDate, days: i64) -> String {
+    format!("ответ заявителю до {} ({})", date_words(due), days_left_short(days))
+}
+
+/// Дата и полная формулировка срока организации проверки.
+pub fn inspect_due_hint(due: NaiveDate, days: i64) -> String {
+    format!("проверку организовать до {} ({})", date_words(due), days_left_short(days))
 }
 
 /// Насколько срок горит: от этого зависит цвет плашки срока.
@@ -165,10 +178,18 @@ mod tests {
         assert_eq!(count(11, DAYS), "11 дней");
         assert_eq!(number(46802), "46\u{a0}802");
         assert_eq!(days_left_short(-2), "просрочено 2 дня");
-        assert_eq!(reply_phrase(1), "ответить завтра");
+        assert_eq!(reply_phrase(-3), "ответ · −3 дн.");
+        assert_eq!(reply_phrase(0), "ответ · сегодня");
+        assert_eq!(reply_phrase(1), "ответ · завтра");
+        assert_eq!(reply_phrase(2), "ответ · 2 дн.");
+        assert_eq!(due_phrase("проверка", 2), "проверка · 2 дн.");
+        assert_eq!(due_phrase("проверка", 1), "проверка · завтра");
+        assert_eq!(due_phrase("проверка", -3), "проверка · −3 дн.");
         assert_eq!(company_short("ООО \"УК \"БалтДом\""), "«УК БалтДом»");
         assert_eq!(company_short("ООО «УКЛР»"), "«УКЛР»");
         let d = NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
+        assert_eq!(reply_due_hint(d, -3), "ответ заявителю до 17 ноября (просрочено 3 дня)");
+        assert_eq!(inspect_due_hint(d, 1), "проверку организовать до 17 ноября (завтра)");
         assert_eq!(date_with_weekday(d), "вторник, 17 ноября");
         assert_eq!(month_label("2026-11"), "ноя 2026");
         assert_eq!(address_short("ул. Кирова, д. 57-63"), "ул. Кирова, 57–63");
