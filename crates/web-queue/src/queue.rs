@@ -175,7 +175,10 @@ pub fn QueuePanel(#[prop(into)] selected: Signal<Option<i64>>, #[prop(into)] on_
         }
         let now = scope.get();
         let first = loaded.with(|d| d.as_ref().filter(|l| l.scope == now).and_then(|l| l.items.first().map(|it| it.id)));
+        // на узком экране очередь и карточка показываются по очереди: сначала нужен список, а не первая карточка
+        let narrow = window().inner_width().ok().and_then(|w| w.as_f64()).is_some_and(|w| w <= 900.0);
         if let Some(id) = first
+            && !narrow
             && !auto_selected.get_value()
         {
             auto_selected.set_value(true);
