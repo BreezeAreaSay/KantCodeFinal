@@ -78,8 +78,13 @@ as_app 'command -v cargo >/dev/null || curl --proto "=https" --tlsv1.2 -sSf http
 as_app 'source ~/.cargo/env && rustup target add wasm32-unknown-unknown >/dev/null'
 as_app "source ~/.cargo/env && (trunk --version 2>/dev/null | grep -q $TRUNK_VERSION || curl -sSL https://github.com/trunk-rs/trunk/releases/download/v$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C ~/.cargo/bin)"
 
-step "Сборка (первый раз 5–10 минут)"
-as_app 'source ~/.cargo/env && deploy/build.sh'
+step "Сборка (первый раз 10–20 минут)"
+# на маленьком сервере сборка в много потоков съедает память: меньше 6 ГБ — два потока
+MEM_GB=$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1024 / 1024 ))
+JOBS=$(nproc); [ "$MEM_GB" -lt 6 ] && JOBS=2
+FREE_GB=$(( $(df --output=avail -k "$ROOT" | tail -1) / 1024 / 1024 ))
+[ "$FREE_GB" -lt 3 ] && echo "Внимание: на диске свободно ${FREE_GB} ГБ, сборке нужно около 2,5 ГБ."
+as_app "source ~/.cargo/env && CARGO_BUILD_JOBS=$JOBS deploy/build.sh"
 
 step "Данные"
 FILLED="$(as_app "psql '$(env_value DATABASE_URL)' -tAc 'select count(*) from appeals' 2>/dev/null" || true)"
@@ -114,7 +119,13 @@ step "Проверка"
 for _ in $(seq 1 30); do curl -sf -o /dev/null "http://127.0.0.1:$(env_value PORT)/api/meta" && break; sleep 1; done
 if curl -sf -o /dev/null "http://127.0.0.1:$(env_value PORT)/api/meta"; then
   echo "Готово: $URL"
-  [ -n "$DOMAIN" ] && echo "HTTPS: sudo apt install certbot python3-certbot-nginx && sudo certbot --nginx -d $DOMAIN"
+  if [ -n "$DOMAIN" ]; then
+    if ss -ltn | grep -q ':443 '; then
+      echo "Порт 443 уже занят другой программой, поэтому HTTPS через certbot здесь ставить нельзя: сайт работает по http."
+    else
+      echo "HTTPS: sudo apt install certbot python3-certbot-nginx && sudo certbot --nginx -d $DOMAIN"
+    fi
+  fi
 else
   echo "Сервер не ответил. Журнал: journalctl -u inspector -n 50" >&2; exit 1
 fi
