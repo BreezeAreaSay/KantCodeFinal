@@ -1,4 +1,4 @@
-/* Кабинет руководителя: карта округов, порядок округов, нагрузка специалистов. */
+/* Кабинет администратора: карта округов, порядок округов, нагрузка специалистов. */
 
 /* шкала «на 10 тыс. жителей»: один синий, пять ступеней, проверена на контраст с карточкой.
    На тёмной карточке больше — светлее, на светлой — темнее. */
@@ -50,10 +50,13 @@
 .drank__bar i { display: block; height: 100%; border-radius: 3px; background: var(--series-1); }
 .drank__value { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-2); }
 
+.manager__points { min-height: 560px; margin-bottom: 16px; }
 .manager__focus { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 16px 14px; font-size: 13px; color: var(--text-2); }
 
 /* нагрузка: кто ведёт обращения выбранного округа */
 .load__row.is-dim > * { opacity: .45; }
+.load__row.is-assigned { background: var(--accent-soft); }
+.load__row.is-assigned:hover { background: var(--accent-soft); }
 .load__focus { margin-left: 8px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; display: inline-grid; place-items: center;
   background: var(--accent-soft); color: var(--text); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
 
