@@ -1,14 +1,18 @@
-//! «Сроки»: всё, что истекает у специалиста или у отдела, по дням. Макета нет — язык тот же, что в `design/my-day.html`.
-use chrono::{Days, NaiveDate};
+//! «Сроки»: всё, что истекает у специалиста или у отдела. Слева календарь — по нему выбирают день, под ним фильтр
+//! по виду срока; справа короткий список по дням, одинаковые сроки дня свёрнуты в одну строку.
+use chrono::{Datelike, Days, NaiveDate};
 use dto::{DeadlineItem, DeadlineKind, DeadlinesQuery, DeadlinesResponse};
 use inspector_web_ui::prelude::*;
 use leptos_router::NavigateOptions;
 use leptos_router::hooks::query_signal_with_options;
 
-/// Сколько сроков показываем: у отдела их сотни, дальше список никто не читает.
-const LIMIT: u32 = 200;
+/// Сколько сроков берём: календарю нужны все сроки периода, у отдела за 30 дней их около шестисот.
+const LIMIT: u32 = 3000;
 const PERIODS: [i32; 3] = [7, 14, 30];
 const DEFAULT_PERIOD: i32 = 14;
+const MONTHS_SHORT: [&str; 12] = [
+    "янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек",
+];
 
 /// Чьи сроки на экране.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,12 +21,52 @@ enum Scope {
     All,
 }
 
-/// Сроки одного дня; `late` — всё, что раньше сегодня, одной группой.
-struct Group {
-    title: String,
-    note: Option<String>,
-    late: bool,
-    items: Vec<DeadlineItem>,
+/// Какой день выбран в календаре: «просрочено» или конкретная дата.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pick {
+    Late,
+    Day(NaiveDate),
+}
+
+/// Фильтр по виду срока.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Filter {
+    All,
+    Reply,
+    Uk,
+    Knm,
+    Prescription,
+}
+
+const FILTERS: [(Filter, &str, &str); 5] = [
+    (Filter::All, "Все сроки", "calendar-clock"),
+    (Filter::Reply, "Ответы заявителям", "message-square-text"),
+    (Filter::Uk, "Ответы УК", "mail"),
+    (Filter::Knm, "Проверки по обращениям", "flag"),
+    (Filter::Prescription, "Предписания", "map-pinned"),
+];
+
+impl Filter {
+    fn takes(self, kind: DeadlineKind) -> bool {
+        match self {
+            Filter::All => true,
+            Filter::Reply => kind == DeadlineKind::CitizenReply,
+            Filter::Uk => kind == DeadlineKind::UkAnswer,
+            Filter::Knm => kind == DeadlineKind::Knm,
+            Filter::Prescription => matches!(
+                kind,
+                DeadlineKind::PrescriptionDeadline | DeadlineKind::PrescriptionCheck
+            ),
+        }
+    }
+}
+
+fn pick_of(item: &DeadlineItem, today: NaiveDate) -> Pick {
+    if item.date < today {
+        Pick::Late
+    } else {
+        Pick::Day(item.date)
+    }
 }
 
 /// «19 ноября, четверг»
@@ -32,80 +76,298 @@ fn day_title(d: NaiveDate) -> String {
 
 /// Плашка срока: «просрочено 2 дня», «сегодня», «завтра», «через 3 дня».
 fn due_phrase(days: i64) -> String {
-    if days > 1 { format!("через {}", format::count(days, format::DAYS)) } else { format::days_left_short(days) }
+    if days > 1 {
+        format!("через {}", format::count(days, format::DAYS))
+    } else {
+        format::days_left_short(days)
+    }
 }
 
-/// Значок и подпись вида срока.
-fn kind_view(kind: DeadlineKind) -> (&'static str, &'static str) {
+/// Значок, подпись и формы слова для свёрнутой группы: «6 проверок предписаний».
+fn kind_view(kind: DeadlineKind) -> (&'static str, &'static str, [&'static str; 3]) {
     match kind {
-        DeadlineKind::CitizenReply => ("message-square-text", "ответ заявителю"),
-        DeadlineKind::UkAnswer => ("mail", "ответ УК"),
-        DeadlineKind::Knm => ("map-pinned", "проверка"),
-        DeadlineKind::PrescriptionDeadline => ("file-text", "срок предписания"),
-        DeadlineKind::PrescriptionCheck => ("map-pinned", "проверка предписания"),
+        DeadlineKind::CitizenReply => (
+            "message-square-text",
+            "ответ заявителю",
+            ["ответ заявителю", "ответа заявителям", "ответов заявителям"],
+        ),
+        DeadlineKind::UkAnswer => ("mail", "ответ УК", ["ответ УК", "ответа УК", "ответов УК"]),
+        DeadlineKind::Knm => (
+            "flag",
+            "проверка",
+            [
+                "проверка по обращению",
+                "проверки по обращениям",
+                "проверок по обращениям",
+            ],
+        ),
+        DeadlineKind::PrescriptionDeadline => (
+            "file-text",
+            "срок предписания",
+            [
+                "срок предписания",
+                "срока предписаний",
+                "сроков предписаний",
+            ],
+        ),
+        DeadlineKind::PrescriptionCheck => (
+            "map-pinned",
+            "проверка предписания",
+            [
+                "проверка предписания",
+                "проверки предписаний",
+                "проверок предписаний",
+            ],
+        ),
     }
 }
 
-/// Сервер отдаёт сроки от ранних к поздним: всё, что раньше `today`, уходит в «Просрочено», дальше — по дням.
-fn group_by_day(items: Vec<DeadlineItem>, today: NaiveDate) -> Vec<Group> {
-    let tomorrow = today.checked_add_days(Days::new(1));
-    let mut groups: Vec<Group> = Vec::new();
-    let mut current: Option<Option<NaiveDate>> = None;
-    for it in items {
-        let day = (it.date >= today).then_some(it.date);
-        if current != Some(day) {
-            current = Some(day);
-            let (title, note) = match day {
-                None => ("Просрочено".to_string(), None),
-                Some(d) if d == today => ("Сегодня".to_string(), Some(day_title(d))),
-                Some(d) if Some(d) == tomorrow => ("Завтра".to_string(), Some(day_title(d))),
-                Some(d) => (day_title(d), None),
-            };
-            groups.push(Group { title, note, late: day.is_none(), items: Vec::new() });
-        }
-        if let Some(g) = groups.last_mut() {
-            g.items.push(it);
+/// Адрес без вида улицы: «ул. Земельная, д. 4А» → «Земельная 4А». Для перечня адресов в свёрнутой группе.
+fn street_short(address: &str) -> String {
+    let mut s = address.trim();
+    for prefix in [
+        "ул.",
+        "пр-кт.",
+        "пр-кт",
+        "Пр-кт.",
+        "пр-т",
+        "просп.",
+        "пер.",
+        "пл.",
+        "б-р",
+        "ш.",
+        "наб.",
+        "мкр.",
+    ] {
+        if let Some(rest) = s.strip_prefix(prefix)
+            && rest.starts_with(' ')
+        {
+            s = rest.trim_start();
+            break;
         }
     }
-    groups
+    s.replace(", д. ", " ")
 }
 
-/// Строка срока: ведёт в обращение, а срок по предписанию — в дом. Вызывается из отслеживаемого замыкания:
-/// имя специалиста берётся из справочника.
-fn deadline_row(app: App, item: DeadlineItem, with_owner: bool) -> impl IntoView {
-    let (icon, kind) = kind_view(item.kind);
+/// Строка срока в одну линию: ведёт в обращение, а срок по предписанию — в дом.
+/// `short` — строка внутри свёрнутой группы: адрес короче, вид срока уже назван в заголовке группы.
+fn deadline_row(app: App, item: DeadlineItem, with_owner: bool, short: bool) -> impl IntoView {
+    let (icon, kind, _) = kind_view(item.kind);
     let days = i64::from(item.days);
-    let href = item.appeal_id.map(routes::appeal).or(item.house_id.map(routes::house));
-    let owner = if with_owner { item.assignee.map(|id| app.inspector_name(id)) } else { None };
+    let href = item
+        .appeal_id
+        .map(routes::appeal)
+        .or(item.house_id.map(routes::house));
+    let owner = if with_owner {
+        item.assignee.map(|id| app.inspector_name(id))
+    } else {
+        None
+    };
     let reference = match (item.appeal_id, item.prescription_id.clone()) {
-        (Some(id), _) => Some(view! { "обращение №\u{a0}"{id} }.into_any()),
-        (None, Some(number)) => Some(view! { "предписание "{number}<DemoTag/> }.into_any()),
+        (Some(id), _) => Some(view! { " · обращение №\u{a0}"{id} }.into_any()),
+        (None, Some(number)) => Some(view! { " · предписание "{number}<DemoTag/> }.into_any()),
         _ => None,
+    };
+    let address = match item.address.as_deref() {
+        Some(a) if !a.is_empty() => {
+            if short {
+                street_short(a)
+            } else {
+                a.to_string()
+            }
+        }
+        _ => "адрес не указан".to_string(),
     };
     let linked = href.is_some();
     let body = view! {
-        <span class="kind due__kind"><Icon name=icon/>{kind}</span>
-        <span class="due__title">{item.address.clone().unwrap_or_else(|| "адрес не указан".to_string())}</span>
-        <span class="due__meta">
-            {item.title.clone()}
-            {(item.title.is_some() && reference.is_some()).then_some(" · ")}
-            {reference}
-            {owner.map(|name| view! { " · "{name} })}
+        <span class="kind">
+            <Icon name=icon/>{kind}
         </span>
-        <span class="due__side">
-            <span class=due_chip_class(days)>{due_phrase(days)}</span>
-            {linked.then(|| view! { <Icon name="chevron-right"/> })}
+        <span class="drow__main">
+            <b>{address}</b>
+            <span>{item.title.clone().map(|t| format!(" · {t}"))}{reference}</span>
         </span>
+        {match owner {
+            Some(name) => view! { <span class="drow__who" title="Специалист">{name}</span> }.into_any(),
+            None => view! { <span></span> }.into_any(),
+        }}
+        <span class=due_chip_class(days)>{due_phrase(days)}</span>
+        {if linked { view! { <Icon name="chevron-right" class="icon--s drow__chev"/> }.into_any() } else { view! { <span></span> }.into_any() }}
     };
     match href {
-        Some(href) => view! { <A href=href attr:class="due">{body}</A> }.into_any(),
-        None => view! { <div class="due">{body}</div> }.into_any(),
+        Some(href) => view! { <A href=href attr:class="drow">{body}</A> }.into_any(),
+        None => view! { <div class="drow">{body}</div> }.into_any(),
+    }
+}
+
+/// Календарь: недели строками с понедельника. В клетке — число сроков дня, чем их больше, тем клетка ярче.
+/// Нажатие выбирает день, повторное — снимает выбор.
+fn calendar(
+    items: &[DeadlineItem],
+    today: NaiveDate,
+    until: NaiveDate,
+    filter: Filter,
+    pick: RwSignal<Option<Pick>>,
+) -> impl IntoView + use<> {
+    let mut counts: std::collections::HashMap<NaiveDate, i64> = std::collections::HashMap::new();
+    let mut late = 0i64;
+    for it in items.iter().filter(|i| filter.takes(i.kind)) {
+        match pick_of(it, today) {
+            Pick::Late => late += 1,
+            Pick::Day(d) => *counts.entry(d).or_default() += 1,
+        }
+    }
+    let max = counts.values().copied().max().unwrap_or(1).max(1);
+    let first = today - Days::new(u64::from(today.weekday().num_days_from_monday()));
+    let last = until + Days::new(u64::from(6 - until.weekday().num_days_from_monday()));
+    let tomorrow = today + Days::new(1);
+    let cells = first
+        .iter_days()
+        .take_while(|d| *d <= last)
+        .map(|d| {
+            let weekend = d.weekday().num_days_from_monday() >= 5;
+            let label = if d == first || d.day() == 1 { format!("{} {}", d.day(), MONTHS_SHORT[d.month0() as usize]) } else { d.day().to_string() };
+            if d < today || d > until {
+                return view! { <span class="cell cell--off" class:cell--we=weekend><span class="cell__d">{label}</span></span> }.into_any();
+            }
+            let n = counts.get(&d).copied().unwrap_or(0);
+            let level = if n == 0 { 0 } else { ((n * 4 + max - 1) / max).min(4) };
+            let hot = n > 0 && d <= tomorrow;
+            let title = format!("{}: {}", format::date_words(d), format::count(n, format::DEADLINES));
+            view! {
+                <button
+                    class="cell"
+                    class:cell--zero=n == 0
+                    class:cell--we=weekend
+                    class:cell--today=d == today
+                    data-l=level
+                    title=title
+                    aria-pressed=move || (pick.get() == Some(Pick::Day(d))).to_string()
+                    on:click=move |_| pick.update(|p| *p = if *p == Some(Pick::Day(d)) { None } else { Some(Pick::Day(d)) })
+                >
+                    <span class="cell__d">{label}</span>
+                    {hot.then(|| view! { <span class="cell__hot" title="Срок сегодня или завтра"></span> })}
+                    <span class="cell__n">{if n > 0 { format::number(n) } else { "·".to_string() }}</span>
+                </button>
+            }
+            .into_any()
+        })
+        .collect_view();
+    view! {
+        <section class="card cal" aria-label="Календарь сроков">
+            <div class="cal__head"><b>"Календарь"</b><span class="card__note">"нажмите на день"</span></div>
+            {if late > 0 {
+                view! {
+                    <button class="cal__late is-hot"
+                        aria-pressed=move || (pick.get() == Some(Pick::Late)).to_string()
+                        on:click=move |_| pick.update(|p| *p = if *p == Some(Pick::Late) { None } else { Some(Pick::Late) })>
+                        <Icon name="circle-alert" class="icon--s"/>"Просрочено"<b>{format::number(late)}</b>
+                    </button>
+                }.into_any()
+            } else {
+                view! { <div class="cal__late"><Icon name="circle-check" class="icon--s"/>"Просроченных нет"</div> }.into_any()
+            }}
+            <div class="cal__dow" aria-hidden="true">
+                <span>"пн"</span><span>"вт"</span><span>"ср"</span><span>"чт"</span><span>"пт"</span><span>"сб"</span><span>"вс"</span>
+            </div>
+            <div class="cal__grid">{cells}</div>
+            <div class="cal__foot">
+                "меньше"<i></i><i></i><i></i><i></i><i></i>"больше"
+                <Show when=move || pick.get().is_some()>
+                    <button class="cal__reset" on:click=move |_| pick.set(None)>"все дни"</button>
+                </Show>
+            </div>
+        </section>
+    }
+}
+
+/// Сроки одного дня. Одинаковых по виду от трёх — одна строка, которая разворачивается.
+fn day_block(
+    app: App,
+    key: Pick,
+    items: Vec<DeadlineItem>,
+    today: NaiveDate,
+    with_owner: bool,
+    open: RwSignal<Vec<String>>,
+) -> impl IntoView {
+    let tomorrow = today + Days::new(1);
+    let (title, note, late) = match key {
+        Pick::Late => ("Просрочено".to_string(), None, true),
+        Pick::Day(d) if d == today => ("Сегодня".to_string(), Some(day_title(d)), false),
+        Pick::Day(d) if d == tomorrow => ("Завтра".to_string(), Some(day_title(d)), false),
+        Pick::Day(d) => (day_title(d), None, false),
+    };
+    let count = format::count(items.len() as i64, format::DEADLINES);
+    // виды в порядке первого появления
+    let mut by_kind: Vec<(DeadlineKind, Vec<DeadlineItem>)> = Vec::new();
+    for it in items {
+        match by_kind.iter_mut().find(|(k, _)| *k == it.kind) {
+            Some((_, xs)) => xs.push(it),
+            None => by_kind.push((it.kind, vec![it])),
+        }
+    }
+    let rows = by_kind
+        .into_iter()
+        .map(|(kind, xs)| {
+            if xs.len() < 3 {
+                return xs.into_iter().map(|it| view! { <li>{deadline_row(app, it, with_owner, false)}</li> }).collect_view().into_any();
+            }
+            let (icon, _, forms) = kind_view(kind);
+            let id = format!("{key:?}|{}", kind_view(kind).1);
+            let named: Vec<String> = xs.iter().filter_map(|i| i.address.as_deref().filter(|a| !a.is_empty()).map(street_short)).collect();
+            let names = if named.is_empty() { "без адреса".to_string() } else { named.iter().take(3).cloned().collect::<Vec<_>>().join(", ") };
+            let rest = xs.len() - named.len().min(3);
+            let worst = xs.iter().map(|i| i64::from(i.days)).min().unwrap_or(0);
+            let head = format::count(xs.len() as i64, forms);
+            let id_open = id.clone();
+            let is_open = Memo::new(move |_| open.with(|o| o.contains(&id_open)));
+            view! {
+                <li class="group" class:is-open=is_open>
+                    <button class="drow group__toggle" aria-expanded=move || is_open.get().to_string()
+                        on:click=move |_| open.update(|o| if let Some(i) = o.iter().position(|x| *x == id) { o.remove(i); } else { o.push(id.clone()); })>
+                        <span class="kind"><Icon name=icon/><b>{head}</b></span>
+                        <span class="drow__main">
+                            <span>{names}</span>
+                            {(rest > 0).then(|| view! { <span class="group__more">{format!(" и ещё {}", format::number(rest as i64))}</span> })}
+                        </span>
+                        <span></span>
+                        <span class=due_chip_class(worst)>{due_phrase(worst)}</span>
+                        <Icon name="chevron-right" class="icon--s drow__chev"/>
+                    </button>
+                    <Show when=move || is_open.get()>
+                        <ul class="group__items">
+                            {xs.clone().into_iter().map(|it| view! { <li>{deadline_row(app, it, with_owner, true)}</li> }).collect_view()}
+                        </ul>
+                    </Show>
+                </li>
+            }
+            .into_any()
+        })
+        .collect_view();
+    view! {
+        <section class="day">
+            <div class="day__head">
+                <h2 class="day__title" class:day__title--late=late>
+                    {late.then(|| view! { <span class="dot dot--critical"></span> })}
+                    {title}
+                </h2>
+                {note.map(|n| view! { <span class="card__note">{n}</span> })}
+                <span class="spacer"></span>
+                <span class="card__note num">{count}</span>
+            </div>
+            <div class="card"><ul class="rows">{rows}</ul></div>
+        </section>
     }
 }
 
 /// Переключатель из нескольких положений: нажатое помечено `aria-pressed`.
 #[component]
-fn Switch<T>(label: &'static str, options: Vec<(T, String)>, #[prop(into)] value: Signal<T>, on_pick: Callback<T>) -> impl IntoView
+fn Switch<T>(
+    label: &'static str,
+    options: Vec<(T, String)>,
+    #[prop(into)] value: Signal<T>,
+    on_pick: Callback<T>,
+) -> impl IntoView
 where
     T: Copy + PartialEq + Send + Sync + 'static,
 {
@@ -124,25 +386,67 @@ pub fn DeadlinesPage() -> impl IntoView {
     set_crumbs(|| vec![Crumb::here("Сроки")]);
 
     // область и период живут в адресе: после возврата из обращения список тот же
-    let stay = || NavigateOptions { replace: true, scroll: false, ..Default::default() };
+    let stay = || NavigateOptions {
+        replace: true,
+        scroll: false,
+        ..Default::default()
+    };
     let (scope_param, set_scope_param) = query_signal_with_options::<String>("scope", stay());
     let (days_param, set_days_param) = query_signal_with_options::<i32>("days", stay());
-    let scope = Memo::new(move |_| if scope_param.get().as_deref() == Some("all") { Scope::All } else { Scope::Mine });
-    let period = Memo::new(move |_| days_param.get().filter(|d| PERIODS.contains(d)).unwrap_or(DEFAULT_PERIOD));
+    let scope = Memo::new(move |_| {
+        if scope_param.get().as_deref() == Some("all") {
+            Scope::All
+        } else {
+            Scope::Mine
+        }
+    });
+    let period = Memo::new(move |_| {
+        days_param
+            .get()
+            .filter(|d| PERIODS.contains(d))
+            .unwrap_or(DEFAULT_PERIOD)
+    });
 
     let deadlines = use_query(
-        move || (period.get(), (scope.get() == Scope::Mine).then(|| app.inspector.get())),
+        move || {
+            (
+                period.get(),
+                (scope.get() == Scope::Mine).then(|| app.inspector.get()),
+            )
+        },
         |(days, assignee)| async move {
-            let query = DeadlinesQuery { days: Some(days), assignee, limit: Some(LIMIT) };
+            let query = DeadlinesQuery {
+                days: Some(days),
+                assignee,
+                limit: Some(LIMIT),
+            };
             api::get_with::<DeadlinesResponse, _>("/api/deadlines", &query).await
         },
     );
 
+    // выбор дня и вида не переживает смену области и периода: там другие сроки
+    let pick = RwSignal::new(None::<Pick>);
+    let filter = RwSignal::new(Filter::All);
+    let open = RwSignal::new(Vec::<String>::new());
+    Effect::new(move |_| {
+        let _ = (scope.get(), period.get());
+        pick.set(None);
+        open.set(Vec::new());
+    });
+
     let summary = move || {
         deadlines.data.with(|d| {
             d.as_ref().filter(|d| d.total > 0).map(|d| {
-                let late = if d.overdue > 0 { format!("из них {} просрочено", format::number(d.overdue)) } else { "просроченных нет".to_string() };
-                format!("{} до {}, {late}", format::count(d.total, format::DEADLINES), format::date_words(d.until))
+                let late = if d.overdue > 0 {
+                    format!("из них {} просрочено", format::number(d.overdue))
+                } else {
+                    "просроченных нет".to_string()
+                };
+                format!(
+                    "{} до {}, {late}",
+                    format::count(d.total, format::DEADLINES),
+                    format::date_words(d.until)
+                )
             })
         })
     };
@@ -178,38 +482,57 @@ pub fn DeadlinesPage() -> impl IntoView {
                     let with_owner = scope.get_untracked() == Scope::All;
                     let shown = data.items.len() as i64;
                     let cut = shown < data.total;
-                    let groups = group_by_day(data.items, today);
-                    let last = groups.len().saturating_sub(1);
+                    let until = data.until;
+                    let items = data.items;
+                    let items_cal = items.clone();
+                    let items_kinds = items.clone();
                     view! {
-                        <div class:is-stale=move || deadlines.loading.get()>
-                            {groups.into_iter().enumerate().map(|(i, g)| {
-                                let count = format::count(g.items.len() as i64, format::DEADLINES);
-                                // список обрезан по числу строк: последний день показан не целиком
-                                let count = if cut && i == last { format!("{count}, день показан не целиком") } else { count };
-                                view! {
-                                    <section class="day">
-                                        <div class="day__head">
-                                            <h2 class="day__title" class:day__title--late=g.late>
-                                                {g.late.then(|| view! { <span class="dot dot--critical"></span> })}
-                                                {g.title}
-                                            </h2>
-                                            {g.note.map(|n| view! { <span class="card__note">{n}</span> })}
-                                            <span class="spacer"></span>
-                                            <span class="card__note num">{count}</span>
-                                        </div>
-                                        <div class="card">
-                                            <ul class="rows">
-                                                {g.items.into_iter().map(|it| view! { <li>{deadline_row(app, it, with_owner)}</li> }).collect_view()}
-                                            </ul>
-                                        </div>
-                                    </section>
+                        <div class="dl" class:is-stale=move || deadlines.loading.get()>
+                            <aside class="dl__side">
+                                {move || calendar(&items_cal, today, until, filter.get(), pick)}
+                                {
+                                    let items = items_kinds;
+                                    move || {
+                                        let p = pick.get();
+                                        let in_day: Vec<&DeadlineItem> = items.iter().filter(|i| p.is_none_or(|p| pick_of(i, today) == p)).collect();
+                                        view! {
+                                            <section class="card kinds" aria-label="Вид срока">
+                                                {FILTERS.iter().map(|&(f, label, icon)| {
+                                                    let n = in_day.iter().filter(|i| f.takes(i.kind)).count() as i64;
+                                                    view! {
+                                                        <button aria-pressed=move || (filter.get() == f).to_string() disabled=n == 0 && f != Filter::All
+                                                            on:click=move |_| filter.set(f)>
+                                                            <Icon name=icon/>{label}<b>{format::number(n)}</b>
+                                                        </button>
+                                                    }
+                                                }).collect_view()}
+                                            </section>
+                                        }
+                                    }
                                 }
-                            }).collect_view()}
-                            {cut.then(|| view! {
-                                <p class="due-more">
-                                    {format!("Показаны первые {} из {} — ближайшие по дате", format::number(shown), format::number(data.total))}
-                                </p>
-                            })}
+                            </aside>
+                            <section class="dl__list">
+                                {move || {
+                                    let (p, f) = (pick.get(), filter.get());
+                                    let mut days: Vec<(Pick, Vec<DeadlineItem>)> = Vec::new();
+                                    for it in items.iter().filter(|i| f.takes(i.kind) && p.is_none_or(|p| pick_of(i, today) == p)) {
+                                        let key = pick_of(it, today);
+                                        match days.iter_mut().find(|(k, _)| *k == key) {
+                                            Some((_, xs)) => xs.push(it.clone()),
+                                            None => days.push((key, vec![it.clone()])),
+                                        }
+                                    }
+                                    if days.is_empty() {
+                                        return view! { <div class="card"><EmptyState>"На этот день сроков этого вида нет"</EmptyState></div> }.into_any();
+                                    }
+                                    days.into_iter().map(|(k, xs)| day_block(app, k, xs, today, with_owner, open)).collect_view().into_any()
+                                }}
+                                {cut.then(|| view! {
+                                    <p class="due-more">
+                                        {format!("Показаны первые {} из {} — ближайшие по дате", format::number(shown), format::number(data.total))}
+                                    </p>
+                                })}
+                            </section>
                         </div>
                     }.into_any()
                 }
