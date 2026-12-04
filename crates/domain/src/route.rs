@@ -95,6 +95,75 @@ pub fn best_order(start: Point, pts: &[Point]) -> Route {
     }
 }
 
+/// Длина пути по прямой: от `from` через точки `order` и, если задан `end`, до него.
+fn path_km(from: Point, pts: &[Point], order: &[usize], end: Option<Point>) -> f64 {
+    let (mut total, mut cur) = (0.0, from);
+    for &i in order {
+        total += km(cur, pts[i]);
+        cur = pts[i];
+    }
+    total + end.map_or(0.0, |e| km(cur, e))
+}
+
+/// Кратчайший обход точек `idx` от `from` (ближайший сосед, затем 2-opt); `end` — куда прийти в конце, если нужно.
+fn shortest(from: Point, pts: &[Point], idx: &[usize], end: Option<Point>) -> Vec<usize> {
+    let mut left = idx.to_vec();
+    let mut order = Vec::with_capacity(left.len());
+    let mut cur = from;
+    while !left.is_empty() {
+        let pos = (0..left.len())
+            .min_by(|&a, &b| km(cur, pts[left[a]]).total_cmp(&km(cur, pts[left[b]])))
+            .unwrap_or(0);
+        let next = left.remove(pos);
+        order.push(next);
+        cur = pts[next];
+    }
+    let mut best = path_km(from, pts, &order, end);
+    let mut improved = order.len() > 1;
+    while improved {
+        improved = false;
+        for i in 0..order.len() - 1 {
+            for j in i + 1..order.len() {
+                order[i..=j].reverse();
+                let cand = path_km(from, pts, &order, end);
+                if cand + 1e-9 < best {
+                    best = cand;
+                    improved = true;
+                } else {
+                    order[i..=j].reverse();
+                }
+            }
+        }
+    }
+    order
+}
+
+/// Порядок объезда с учётом срочности.
+///
+/// `stops` — точки и их очередь: 1 — срочно (авария или угроза жизни), 2 — раньше остальных, 3 — обычные.
+/// Сначала объезжаются все точки первой очереди, потом второй, потом остальные; внутри очереди — кратчайшим путём
+/// от того места, где инспектор окажется к её началу. Срочность важнее расстояния: дальний срочный выезд идёт
+/// раньше ближнего обычного. `round_trip` — вернуться ли в конце в точку старта. `km` — длина пути по прямой.
+pub fn plan_route(start: Point, stops: &[(Point, u8)], round_trip: bool) -> Route {
+    let pts: Vec<Point> = stops.iter().map(|s| s.0).collect();
+    let mut tiers: Vec<u8> = stops.iter().map(|s| s.1).collect();
+    tiers.sort_unstable();
+    tiers.dedup();
+    let end = round_trip.then_some(start);
+    let (mut order, mut cur) = (Vec::with_capacity(stops.len()), start);
+    for (k, &tier) in tiers.iter().enumerate() {
+        let idx: Vec<usize> = (0..stops.len()).filter(|&i| stops[i].1 == tier).collect();
+        let last = k + 1 == tiers.len();
+        let part = shortest(cur, &pts, &idx, if last { end } else { None });
+        if let Some(&i) = part.last() {
+            cur = pts[i];
+        }
+        order.extend(part);
+    }
+    let km = path_km(start, &pts, &order, end);
+    Route { order, km: round1(km) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,5 +200,31 @@ mod tests {
                 km: 0.0
             }
         );
+    }
+
+    #[test]
+    fn urgent_goes_first_even_if_far() {
+        let start = (54.7195, 20.4985);
+        let near = (54.7210, 20.5000);
+        let far = (54.6500, 20.3000);
+        let mid = (54.7300, 20.5100);
+        let route = plan_route(start, &[(near, 3), (far, 1), (mid, 3)], true);
+        assert_eq!(route.order[0], 1, "срочный выезд первым, хоть он и дальше всех");
+        assert_eq!(route.order.len(), 3);
+        // без срочности — обычный кратчайший путь: сначала ближний
+        let plain = plan_route(start, &[(near, 3), (far, 3), (mid, 3)], true);
+        assert_ne!(plain.order[0], 1);
+        // без возврата путь короче
+        assert!(plan_route(start, &[(near, 3), (far, 1), (mid, 3)], false).km < route.km);
+        assert_eq!(plan_route(start, &[], true), Route { order: vec![], km: 0.0 });
+    }
+
+    #[test]
+    fn tiers_keep_their_order() {
+        let start = (54.7195, 20.4985);
+        let stops = [((54.70, 20.40), 2), ((54.72, 20.50), 3), ((54.75, 20.60), 1), ((54.71, 20.45), 2)];
+        let route = plan_route(start, &stops, false);
+        let tiers: Vec<u8> = route.order.iter().map(|&i| stops[i].1).collect();
+        assert_eq!(tiers, vec![1, 2, 2, 3]);
     }
 }

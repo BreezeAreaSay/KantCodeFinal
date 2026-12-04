@@ -541,22 +541,29 @@ fn deadlines() {
 fn visits() {
     let check: VisitPoint = assert_roundtrip(json!({
         "kind": "проверка предписания", "title": "Отопление", "prescription_id": "ПР-2026-0412", "house_id": 8530,
-        "address": "ул. Киевская, д. 101-105", "lat": 54.6712, "lon": 20.5031, "demo": true, "inspector": 8}));
+        "address": "ул. Киевская, д. 101-105", "lat": 54.6712, "lon": 20.5031, "demo": true, "inspector": 8,
+        "priority": 2, "priority_reason": "проверка предписания просрочена"}));
     assert_eq!((check.kind, check.appeal_id, check.demo), (VisitKind::PrescriptionCheck, None, Some(true)));
     let knm: VisitPoint = assert_roundtrip(json!({
         "kind": "контрольное мероприятие", "title": null, "appeal_id": 46567, "house_id": 12001, "address": null,
-        "lat": null, "lon": null, "inspector": null}));
+        "lat": null, "lon": null, "inspector": null, "priority": 3}));
     assert_eq!((knm.kind, knm.prescription_id.as_deref(), knm.demo), (VisitKind::Knm, None, None));
 
     let ordered: VisitsResponse = assert_roundtrip(json!({
         "day": "2026-11-19", "ordered": true, "km_straight": 19.4,
         "points": [serde_json::to_value(&check).unwrap(), serde_json::to_value(&knm).unwrap()],
         "start": {"lat": 54.7195, "lon": 20.4985},
-        "note": "Без координат: 1. Эти адреса стоят в конце списка и в маршрут не входят.", "start_default": true}));
+        "note": "Без координат: 1. Эти адреса стоят в конце списка и в маршрут не входят.", "start_default": true, "round_trip": true}));
     assert_eq!((ordered.km_straight, ordered.start_default), (Some(19.4), true));
     let empty: VisitsResponse = assert_roundtrip(json!({
-        "day": "2026-11-20", "ordered": false, "km_straight": null, "points": [], "start": null, "note": null, "start_default": false}));
+        "day": "2026-11-20", "ordered": false, "km_straight": null, "points": [], "start": null, "note": null, "start_default": false, "round_trip": false}));
     assert!(empty.start.is_none() && !empty.ordered);
+    assert_eq!(check.priority, 2);
+    // прежний ответ без новых полей тоже разбирается: обычная очередь, маршрут с возвратом
+    let old: VisitPoint = serde_json::from_value(json!({"kind": "контрольное мероприятие", "title": null, "house_id": 1,
+        "address": null, "lat": null, "lon": null, "inspector": null})).unwrap();
+    assert_eq!((old.priority, old.priority_reason), (3, None));
+    assert_roundtrip::<Place>(json!({"label": "Калининград, Ленинский проспект, 1", "lat": 54.7104, "lon": 20.5101}));
 }
 
 // ---------- нагрузка ----------
@@ -704,7 +711,7 @@ fn other_queries() {
     check_query(&DeadlinesQuery { days: Some(14), assignee: Some(8), limit: None }, "days=14&assignee=8");
     check_query(&DeadlinesQuery::default(), "");
     check_query(
-        &VisitsQuery { day: Some(date(2026, 11, 19)), inspector: Some(8), start_lat: Some(54.71), start_lon: Some(20.51) },
+        &VisitsQuery { day: Some(date(2026, 11, 19)), inspector: Some(8), start_lat: Some(54.71), start_lon: Some(20.51), round_trip: None },
         "day=2026-11-19&inspector=8&start_lat=54.71&start_lon=20.51",
     );
     check_query(&VisitsQuery::default(), "");
