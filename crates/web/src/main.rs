@@ -30,6 +30,11 @@ fn Stub(title: &'static str) -> impl IntoView {
     }
 }
 
+/// Окно уже планшета по вертикали: очередь и карточка в нём не помещаются рядом (граница та же, что в `responsive.css`).
+fn narrow_screen() -> bool {
+    window().inner_width().ok().and_then(|w| w.as_f64()).is_some_and(|w| w <= 900.0)
+}
+
 /// «Обращения»: очередь слева, карточка выбранного обращения справа. Номер обращения — в адресе.
 #[component]
 fn AppealsPage() -> impl IntoView {
@@ -65,9 +70,16 @@ fn AppealsPage() -> impl IntoView {
         Some(id) => vec![Crumb::link("Обращения", format!("{}{}", routes::APPEALS, filters())), Crumb::here(format!("№ {id}"))],
         None => vec![Crumb::here("Обращения")],
     });
+    // на узком экране очередь и карточка показываются по очереди: открыта карточка — очередь скрыта, и наоборот
+    Effect::new(move |_| {
+        if selected.get().is_some() && narrow_screen() {
+            window().scroll_to_with_x_and_y(0.0, 0.0);
+        }
+    });
     view! {
-        <div class="work work--responsive" class:work--selected=move || selected.get().is_some()>
+        <div class="work" class:has-selection=move || selected.get().is_some()>
             <QueuePanel selected=selected on_select=on_select/>
+            <A href=move || format!("{}{}", routes::APPEALS, filters()) attr:class="work__back"><Icon name="chevron-right"/>"К очереди"</A>
             <AppealPanel id=selected/>
         </div>
     }.into_any()
