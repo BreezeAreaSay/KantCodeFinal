@@ -323,14 +323,6 @@ impl Body {
             .transpose()
     }
 
-    pub fn date(&self, name: &str) -> ApiResult<NaiveDate> {
-        self.field(name)
-            .ok_or_else(|| Self::missing(name))?
-            .as_str()
-            .and_then(date_from_str)
-            .ok_or_else(|| ApiError::unprocessable(format!("Поле {name}: нужна дата ГГГГ-ММ-ДД")))
-    }
-
     /// Объект; поля нет — пустой объект.
     pub fn object_or_empty(&self, name: &str) -> ApiResult<Value> {
         match self.field(name) {

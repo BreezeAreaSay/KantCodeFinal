@@ -14,6 +14,8 @@ pub struct Stop {
     pub lon: f64,
     pub n: usize,
     pub label: String,
+    /// Срочный выезд: метка красная.
+    pub urgent: bool,
 }
 
 /// Что нарисовать: старт (если есть маршрут), точки по порядку и нужна ли линия объезда.
@@ -23,6 +25,8 @@ pub struct Scene {
     pub start: Option<LatLon>,
     pub stops: Vec<Stop>,
     pub line: bool,
+    /// Линия возвращается в точку старта.
+    pub round_trip: bool,
 }
 
 #[wasm_bindgen]

@@ -18,9 +18,10 @@ mod model;
 mod side;
 mod steps;
 
-use dto::AppealDetail;
+use dto::{AppealDetail, NextStepCode};
 use inspector_web_ui::prelude::*;
 use leptos::html;
+use leptos_router::{NavigateOptions, hooks::query_signal_with_options};
 
 use crate::model::{Appeal, Card};
 
@@ -38,6 +39,7 @@ enum Shown {
 /// Карточка обращения. `id` — номер из адреса; `None` — обращение не выбрано.
 #[component]
 pub fn AppealPanel(#[prop(into)] id: Signal<Option<i64>>) -> impl IntoView {
+    let app = use_app();
     let query = use_query(
         move || id.get(),
         |id| async move {
@@ -77,6 +79,22 @@ pub fn AppealPanel(#[prop(into)] id: Signal<Option<i64>>) -> impl IntoView {
         }
         now
     });
+    let (action, clear_action) = query_signal_with_options::<NextStepCode>(
+        "action",
+        NavigateOptions { replace: true, scroll: false, ..Default::default() },
+    );
+    Effect::new(move |_| {
+        let (Some(action), Some(appeal)) = (action.get(), card.appeal.get()) else { return };
+        if id.get() != Some(appeal.id) {
+            return;
+        }
+        // Ссылка из плана могла устареть, пока обращение обрабатывал другой инспектор.
+        if app.can_edit_appeals() && model::can_act(&appeal)
+            && appeal.next_step.as_ref().is_some_and(|step| step.code == action) {
+            card.open(head::main_action(action).2);
+        }
+        clear_action.set(None);
+    });
     // Окно закрылось — фокус возвращается туда, откуда его открыли.
     Effect::new(move |was_open: Option<bool>| {
         let open = card.letter_open.get() || card.action_open.get();
@@ -105,10 +123,11 @@ pub fn AppealPanel(#[prop(into)] id: Signal<Option<i64>>) -> impl IntoView {
 /// Раскладка карточки: шапка во всю ширину, слева работа, справа дом.
 #[component]
 fn CardView(appeal: Appeal) -> impl IntoView {
+    let editable = use_app().can_edit_appeals();
     view! {
         <head::Head appeal=appeal.clone()/>
         <div class="stack detail__main">
-            <head::NextStep appeal=appeal.clone()/>
+            {editable.then(|| view! { <head::NextStep appeal=appeal.clone()/> })}
             <steps::Steps appeal=appeal.clone()/>
             <body::Text appeal=appeal.clone()/>
             <body::Why appeal=appeal.clone()/>

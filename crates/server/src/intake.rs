@@ -13,6 +13,7 @@ use inspector_domain::address::{
 use inspector_domain::anonymize::{Found, extract_apartment, scrub};
 use inspector_domain::intake::house_address;
 use inspector_domain::text::{strip, words};
+use inspector_domain::workload::Pools;
 use inspector_dto::{AppealDetail, InspectorId, NewAppealBody};
 use tokio_postgres::Row;
 
@@ -21,6 +22,7 @@ use crate::appeal::appeal_detail;
 use crate::db;
 use crate::error::ApiResult;
 use crate::load::open_by_inspector;
+use crate::territory;
 use crate::params::{Body, inspector_id};
 use crate::recompute::recompute;
 
@@ -63,6 +65,8 @@ pub struct Batch {
     found: HashMap<(String, Option<String>), Option<i64>>,
     /// Сколько открытых обращений у каждого специалиста, с учётом уже розданных из файла.
     load: Vec<(InspectorId, i64)>,
+    /// Кто за каким округом закреплён.
+    pools: Pools,
 }
 
 impl Batch {
@@ -84,6 +88,7 @@ impl Batch {
             houses,
             found: HashMap::new(),
             load: open_by_inspector(db).await?,
+            pools: territory::load_pools(db).await?,
         })
     }
 }
@@ -237,44 +242,27 @@ async fn house_for(
     Ok(house_id)
 }
 
-/// Кому отдать новое обращение: тому, кто уже ведёт открытые по этому дому, иначе — у кого открытых меньше всего.
+/// Кому отдать новое обращение: тому из закреплённых за округом дома, кто уже ведёт открытые обращения по этому дому
+/// (обращения одного дома держит один инспектор); если таких нет — наименее загруженному из закреплённых, а если округ
+/// не определился или за ним никого нет, — наименее загруженному из всех.
 ///
-/// `load` — число открытых у каждого специалиста, если оно уже прочитано (загрузка файла): тогда счёт ведётся в памяти.
+/// `batch` — загрузка файла: число открытых и закрепление уже прочитаны, счёт ведётся в памяти.
 async fn pick_assignee(
     db: &impl GenericClient,
-    house_id: Option<i64>,
-    load: Option<&mut Vec<(InspectorId, i64)>>,
+    (house_id, municipality, address): (Option<i64>, &str, Option<&str>),
+    batch: Option<&mut Batch>,
 ) -> ApiResult<Option<InspectorId>> {
-    let mut holder: Option<InspectorId> = None;
-    if let Some(house_id) = house_id.filter(|&id| id != 0) {
-        holder = db::opt(
-            db,
-            "select assignee from appeals where is_open and house_id = $1 and assignee is not null
-               group by assignee order by count(*) desc, assignee limit 1",
-            &[&house_id],
-        )
-        .await?
-        .map(|r| r.try_get("assignee"))
-        .transpose()?;
-    }
-    let mut fresh;
-    let opened = match load {
-        Some(load) => load,
+    let district = territory::locate_new(db, house_id.filter(|&id| id != 0), municipality, address).await?;
+    // кто уже ведёт открытые обращения этого дома: в загрузке файла сюда попадают и обращения, добавленные выше
+    let holders = territory::house_holders(db, house_id).await?;
+    Ok(match batch {
+        Some(batch) => territory::pick(&batch.pools, district, &mut batch.load, &holders),
         None => {
-            fresh = open_by_inspector(db).await?;
-            &mut fresh
+            let pools = territory::load_pools(db).await?;
+            let mut open = open_by_inspector(db).await?;
+            territory::pick(&pools, district, &mut open, &holders)
         }
-    };
-    let who = holder.or_else(|| {
-        opened
-            .iter()
-            .min_by_key(|&&(id, open)| (open, id))
-            .map(|&(id, _)| id)
-    });
-    if let Some(entry) = opened.iter_mut().find(|(id, _)| Some(*id) == who) {
-        entry.1 += 1;
-    }
-    Ok(who)
+    })
 }
 
 /// Новое обращение, как оно приходит в общую дорогу.
@@ -340,7 +328,7 @@ pub async fn add_appeal(
     };
     let mut assignee = new.assignee;
     if new.is_open && assignee.is_none() {
-        assignee = pick_assignee(db, house_id, batch.map(|batch| &mut batch.load)).await?;
+        assignee = pick_assignee(db, (house_id, new.municipality, address.as_deref()), batch).await?;
     }
     let row = db::one(
         db,
@@ -414,8 +402,8 @@ pub async fn create_appeal(
             applicant: body.applicant.as_deref(),
             topic: body.topic.as_deref(),
             source: body.source.as_deref().unwrap_or("ввод вручную"),
-            // без исполнителя в запросе обращение получает специалист № 1, как у прежнего сервера
-            assignee: Some(body.assignee.unwrap_or(1)),
+            // исполнителя подбирает сервер: наименее загруженный из закреплённых за округом дома
+            assignee: None,
             received: None,
             subject: Some("Многоквартирные дома"),
             answer: None,

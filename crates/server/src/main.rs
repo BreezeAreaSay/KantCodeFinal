@@ -7,26 +7,31 @@
 //! Сервер не хранит состояния между запросами: всё лежит в базе, поэтому его можно запускать в нескольких копиях.
 //! Описание запросов — docs/api.md, типы запросов и ответов — пакет `inspector-dto`.
 
-mod admin;
 mod app;
 mod appeal;
+mod auth;
 mod companies;
 mod db;
 mod deadlines;
+mod demo;
 mod error;
 mod events;
+mod geocode;
 mod houses;
 mod import;
 mod intake;
 mod letters;
 mod load;
+mod management;
 mod meta;
 mod overview;
 mod params;
+mod plan;
 mod queue;
 mod recompute;
 mod search;
 mod settings;
+mod territory;
 mod visits;
 mod web;
 mod worker;
@@ -36,11 +41,11 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use axum::Router;
+use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post};
 use inspector_domain::ProblemTypes;
 use inspector_domain::calendar::{self, Calendar};
 use tower_http::compression::CompressionLayer;
-use tower_http::cors::{Any, CorsLayer};
 
 use crate::app::{App, AppState};
 use crate::settings::Settings;
@@ -50,6 +55,11 @@ const USAGE: &str = "Помощник жилищного инспектора
     inspector [serve]                       сервер: запросы /api и собранный интерфейс
     inspector worker [--dry-run] [--once]   обработчик заданий для локальной модели
     inspector recompute                     пересчитать состояние всех открытых обращений
+    inspector districts [--force] [--city N]
+                                            закрепить округа за инспекторами, если ещё не закреплены; --force — заново,
+                                            --city N — отдать Калининграду N инспекторов вместо доли по обращениям
+    inspector rebalance [--dry-run]         раздать открытые обращения заново по округам, передачи пишутся в журнал
+    inspector demo                          добавить для показа неделю действий инспекторов (один раз)
 
 Настройки — переменные окружения или файл .env в корне проекта: DATABASE_URL, HOST, PORT, WEB_DIST,
 OLLAMA_URL, LLM_MODEL, YANDEX_MAPS_JS_KEY, START_LAT, START_LON.";
@@ -90,6 +100,7 @@ fn router(app: AppState) -> Router {
         .route("/api/appeals/{appeal_id}", get(appeal::get_appeal))
         .route("/api/appeals/{appeal_id}/draft", post(letters::draft))
         .route("/api/appeals/{appeal_id}/events", post(events::add_event))
+        .route("/api/letters/batch", post(letters::batch_draft))
         .route("/api/import", post(import::import_file))
         .route("/api/search", get(search::search))
         .route("/api/houses", get(houses::find_houses))
@@ -99,19 +110,25 @@ fn router(app: AppState) -> Router {
         .route("/api/companies/{inn}", get(companies::get_company))
         .route("/api/deadlines", get(deadlines::deadlines))
         .route("/api/visits", get(visits::visits))
+        .route("/api/geocode", get(geocode::geocode))
         .route("/api/overview", get(overview::overview))
         .route("/api/load", get(load::load))
         .route("/api/load/suggest", get(load::load_suggest))
         .route("/api/load/apply", post(load::load_apply))
-        .route("/api/admin/today", post(admin::set_today))
+        .route("/api/management/stats", get(management::stats))
+        .route("/api/management/districts", get(management::districts))
+        .route("/api/management/summary", get(management::summary))
+        .route("/api/management/map", get(management::map))
+        .route("/api/management/inspectors/{id}", get(management::inspector))
+        .route("/api/management/appeals", get(management::appeals))
+        .route_layer(from_fn_with_state(app.clone(), auth::authorize))
+        .route("/api/auth/session", get(auth::session))
+        .route("/api/auth/login", post(auth::login))
+        .route("/api/auth/logout", post(auth::logout))
+        .route("/api/auth/esia/start", get(auth::esia_start))
+        .route("/api/auth/esia/callback", get(auth::esia_complete))
         .method_not_allowed_fallback(web::method_not_allowed)
         .fallback(web::fallback)
-        .layer(
-            CorsLayer::new()
-                .allow_origin(Any)
-                .allow_methods(Any)
-                .allow_headers(Any),
-        )
         // интерфейс (wasm) весит несколько мегабайт: сжатие сокращает первую загрузку в 3–4 раза
         .layer(CompressionLayer::new())
         .with_state(app)
@@ -169,6 +186,16 @@ async fn recompute_if_stale(app: &App) -> Result<(), String> {
     Ok(())
 }
 
+/// Закрепляет округа за инспекторами. Без `force` — только если закрепления ещё нет. Возвращает таблицу для печати.
+async fn seed_districts(app: &App, force: bool, city: Option<usize>) -> Result<Option<String>, String> {
+    let failed = |e: error::ApiError| e.detail;
+    let mut client = app.pool.get().await.map_err(|e| format!("нет соединения с базой: {e}"))?;
+    let tx = client.transaction().await.map_err(|e| e.to_string())?;
+    let table = territory::seed(&tx, force, city).await.map_err(failed)?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(table.map(|table| territory::describe(&table)))
+}
+
 async fn shutdown() {
     let interrupt = tokio::signal::ctrl_c();
     let mut terminate =
@@ -181,9 +208,16 @@ async fn shutdown() {
 
 async fn serve() -> Result<(), String> {
     let app = Arc::new(app(POOL_SIZE)?);
+    auth::init(&app).await.map_err(|e| e.detail)?;
     if let Err(why) = recompute_if_stale(&app).await {
         // без базы сервер всё равно поднимается: запросы ответят ошибкой, пока она не появится
         tracing::warn!("состояние обращений при запуске не проверено: {why}");
+    }
+    // округа за инспекторами: при первом запуске на загруженной базе; готовое закрепление не трогаем
+    match seed_districts(&app, false, None).await {
+        Ok(Some(table)) => tracing::info!("округа закреплены за инспекторами:\n{table}"),
+        Ok(None) => {}
+        Err(why) => tracing::warn!("округа за инспекторами не закреплены: {why}"),
     }
     let address = format!("{}:{}", app.settings.host(), app.settings.port()?);
     let listener = tokio::net::TcpListener::bind(&address)
@@ -210,6 +244,7 @@ async fn serve() -> Result<(), String> {
 async fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         None | Some("serve") if args.len() <= 1 => serve().await,
+        Some("auth-user") => auth::create_user(&app(1)?, &args[1..]).await,
         Some("worker") => {
             let flags = &args[1..];
             if let Some(unknown) = flags
@@ -228,6 +263,68 @@ async fn run(args: &[String]) -> Result<(), String> {
             println!(
                 "пересчитано обращений: {n}, за {} мс",
                 started.elapsed().as_millis()
+            );
+            Ok(())
+        }
+        Some("districts") => {
+            // inspector districts [--force] [--city N]
+            let mut force = false;
+            let mut city = None;
+            let mut flags = args[1..].iter();
+            while let Some(flag) = flags.next() {
+                match flag.as_str() {
+                    "--force" => force = true,
+                    "--city" => {
+                        let n = flags.next().and_then(|n| n.parse::<usize>().ok());
+                        city = Some(n.filter(|&n| n >= 1).ok_or("districts: после --city нужно число инспекторов для Калининграда")?);
+                        force = true;
+                    }
+                    other => return Err(format!("districts: неизвестный параметр {other}\n\n{USAGE}")),
+                }
+            }
+            match seed_districts(&app(1)?, force, city).await? {
+                Some(table) => println!("округа закреплены за инспекторами:\n{table}"),
+                None => println!("округа уже закреплены; заново — `inspector districts --force`"),
+            }
+            Ok(())
+        }
+        Some("rebalance") if args[1..].iter().all(|f| f == "--dry-run") && args.len() <= 2 => {
+            let dry = args.len() == 2;
+            let app = app(1)?;
+            let failed = |e: error::ApiError| e.detail;
+            // округа за инспекторами нужны для раздачи: на только что загруженной базе их закрепляем сами
+            if !dry && let Some(table) = seed_districts(&app, false, None).await? {
+                println!("округа закреплены за инспекторами:\n{table}");
+            }
+            let mut client = app.pool.get().await.map_err(|e| format!("нет соединения с базой: {e}"))?;
+            let tx = client.transaction().await.map_err(|e| e.to_string())?;
+            let today = db::today_of(&tx).await.map_err(failed)?;
+            let done = territory::rebalance_open(&tx, &app, today, !dry).await.map_err(failed)?;
+            tx.commit().await.map_err(|e| e.to_string())?;
+            println!(
+                "{}открытых обращений {}: у своих осталось {} (назначено контрольное мероприятие), передано {}, без округа в закреплении {}",
+                if dry { "(пробный запуск, ничего не записано) " } else { "" },
+                done.open, done.kept, done.moved, done.no_district
+            );
+            println!(
+                "у инспектора открытых: было от {} до {}, стало от {} до {}; домов, где обращения ведут двое (у одного назначено КНМ): {}",
+                done.before.0, done.before.1, done.after.0, done.after.1, done.split_houses
+            );
+            println!(
+                "демо-предписаний {}: передано другому инспектору {}",
+                done.prescriptions, done.prescriptions_moved
+            );
+            Ok(())
+        }
+        Some("demo") if args.len() == 1 => {
+            let app = app(1)?;
+            let mut client = app.pool.get().await.map_err(|e| format!("нет соединения с базой: {e}"))?;
+            let tx = client.transaction().await.map_err(|e| e.to_string())?;
+            let done = demo::seed(&tx, &app).await?;
+            tx.commit().await.map_err(|e| e.to_string())?;
+            println!(
+                "демо-действия добавлены: {} записей журнала у {} специалистов, закрыто обращений: {}",
+                done.events, done.inspectors, done.closed
             );
             Ok(())
         }

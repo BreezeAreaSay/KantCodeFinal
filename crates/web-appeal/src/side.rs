@@ -11,7 +11,7 @@ const FROM_PEOPLE: [&str; 3] = ["жильца", "жильцов", "жильцо�
 
 #[component]
 pub(crate) fn Side(appeal: Appeal) -> impl IntoView {
-    let active = can_act(&appeal);
+    let active = use_app().can_edit_appeals() && can_act(&appeal);
     view! {
         <aside class="side" aria-label="Дом">
             <Related appeal=appeal.clone()/>
@@ -47,6 +47,7 @@ fn progress(r: &RelatedAppeal) -> Option<String> {
 #[component]
 fn Related(appeal: Appeal) -> impl IntoView {
     let app = use_app();
+    let here = routes::here();
     let related = appeal.related_open.clone();
     if related.is_empty() {
         return ().into_any();
@@ -89,7 +90,7 @@ fn Related(appeal: Appeal) -> impl IntoView {
                 }}
                 {(total > 3).then(|| house.map(|id| view! {
                     <div class="related__more">
-                        {format!("И ещё {}: ", total - 3)}<A href=routes::house(id)>"все обращения дома"</A>
+                        {format!("И ещё {}: ", total - 3)}<A href=move || routes::with_back(&routes::house(id), &here.get())>"все обращения дома"</A>
                     </div>
                 }))}
             </div>
@@ -132,7 +133,7 @@ fn Hints(appeal: Appeal) -> impl IntoView {
 fn Company(appeal: Appeal) -> impl IntoView {
     let card = use_card();
     let a = appeal;
-    let pick = can_act(&a).then(|| view! {
+    let pick = (use_app().can_edit_appeals() && can_act(&a)).then(|| view! {
         <button class="btn btn--s side__action" on:click=move |_| card.open(Target::Letter(LetterRequest::choose_company()))>
             "Выбрать компанию"
         </button>
@@ -179,10 +180,12 @@ fn Company(appeal: Appeal) -> impl IntoView {
     let registry = format::address_short(&house.address);
     let differs = a.address.as_deref().map(format::address_short).is_some_and(|own| own.to_lowercase() != registry.to_lowercase());
     let title = company_title(&uk.name);
+    let company_href = routes::company(&uk.inn);
+    let here = routes::here();
     view! {
         <div class="card"><div class="card__body">
             <h3>"Управляющая компания"</h3>
-            <A href=routes::company(&uk.inn) attr:class="side__big">{title}</A>
+            <A href=move || routes::with_back(&company_href, &here.get()) attr:class="side__big">{title}</A>
             <dl class="kv">
                 <dt>"Почта"</dt>
                 <dd>{match uk.email.clone().filter(|e| !e.trim().is_empty()) {
@@ -201,6 +204,7 @@ fn Company(appeal: Appeal) -> impl IntoView {
 #[component]
 fn House(appeal: Appeal) -> impl IntoView {
     let app = use_app();
+    let here = routes::here();
     let Some(house) = appeal.house.clone() else { return ().into_any() };
     let house_id = house.id;
     let stats = house.stats.clone();
@@ -259,7 +263,7 @@ fn House(appeal: Appeal) -> impl IntoView {
             <h3>"Дом за 90 дней"</h3>
             {summary}
             <ul class="tl side__tl">{rows}</ul>
-            <A href=routes::house(house_id) attr:class="linkmore side__more">"Вся история дома"<Icon name="arrow-right" class="icon--s"/></A>
+            <A href=move || routes::with_back(&routes::house(house_id), &here.get()) attr:class="linkmore side__more">"Вся история дома"<Icon name="arrow-right" class="icon--s"/></A>
         </div></div>
     }
     .into_any()

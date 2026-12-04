@@ -11,13 +11,15 @@
 //! - [`letters`] — письма в управляющую компанию и ответы заявителю;
 //! - [`route`] — порядок объезда точек;
 //! - [`steps`] — строка «почему» в очереди и следующий шаг в карточке обращения;
-//! - [`workload`] — предложение по перераспределению нагрузки;
+//! - [`districts`] — округа области, округ обращения и закрепление инспекторов за округами;
+//! - [`workload`] — раздача обращений по округам и предложение по перераспределению нагрузки;
 //! - [`intake`] — приём обращений: ячейки, даты и столбцы файла, адрес дома без квартиры;
 //! - [`text`] — короткие тексты для списков.
 
 pub mod address;
 pub mod anonymize;
 pub mod calendar;
+pub mod districts;
 pub mod intake;
 pub mod letters;
 pub mod priority;
@@ -32,5 +34,5 @@ pub use address::{House, HouseFit};
 pub use anonymize::{Found, Scrubbed};
 pub use letters::{CitizenAnswer, CitizenKind, Letter, LetterKind, Uk};
 pub use priority::{Prescription, Reason, Score, ScoreContext};
-pub use problems::{ConfigError, MatchedBy, Problem, ProblemType, ProblemTypes, Request};
+pub use problems::{Category, ConfigError, MatchedBy, Problem, ProblemType, ProblemTypes, Request};
 pub use route::Route;

@@ -1,0 +1,287 @@
+/* Адаптация под размеры экрана. Подключается последним, после app.css и файлов экранов, и только переопределяет их.
+   Ступени (ширина окна браузера в CSS-пикселях):
+     от 2200   большие мониторы (QHD, 4K): шире поле содержимого и колонки
+     от 1700   широкие мониторы (FullHD и больше): то же, но скромнее
+     1181–1699 обычный ноутбук и монитор — основной вид, как в макетах
+     до 1180   маленький ноутбук, планшет по горизонтали: колонки складываются
+     до 1100   очередь обращений уже
+     до 900    планшет по вертикали и телефон: вкладки внизу вместо боковой панели, очередь и карточка — по очереди
+     до 640    телефон: плотные отступы, окна снизу листом, таблицы без лишних столбцов
+     до 380    самые узкие телефоны
+   Цвета и размеры шрифтов — из tokens.css и app.css; здесь только раскладка, отступы и размеры нажимаемого. */
+
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+img, svg, video, canvas { max-width: 100%; }
+/* длинные адреса и названия не растягивают колонку */
+.page, .detail, .queue, .card { overflow-wrap: break-word; }
+
+/* колонки-стопки не растут от содержимого (график, длинная таблица): без этого карточка шире экрана */
+.stack, .vstack, .side { grid-template-columns: minmax(0, 1fr); }
+.card, .chart, .stack > *, .vstack > * { min-width: 0; }
+
+/* ссылка «К очереди» нужна только там, где очередь и карточка идут по очереди */
+.work__back { display: none; }
+
+/* ---------- большие экраны ---------- */
+@media (min-width: 1700px) {
+  .page { max-width: 1560px; }
+  .work { grid-template-columns: 420px minmax(0, 1fr); }
+  .detail__in { max-width: 1180px; }
+  .home__grid { grid-template-columns: 480px minmax(0, 1fr); }
+  .mapcard { min-height: 520px; }
+  .visits { grid-template-columns: minmax(380px, 560px) minmax(0, 1fr); }
+  .dl { grid-template-columns: 340px minmax(0, 1fr); }
+  .searchbtn { min-width: 360px; }
+}
+@media (min-width: 2200px) {
+  .page { max-width: 1920px; }
+  .work { grid-template-columns: 480px minmax(0, 1fr); }
+  .detail__in { max-width: 1440px; grid-template-columns: minmax(0, 1fr) 360px; }
+  .home__grid { grid-template-columns: 560px minmax(0, 1fr); }
+  .mapcard { min-height: 620px; }
+  .visits { grid-template-columns: minmax(420px, 680px) minmax(0, 1fr); }
+  .visits .map { height: clamp(340px, calc(100vh - var(--topbar) - 230px), 900px); }
+}
+
+/* ---------- ноутбук поменьше, планшет по горизонтали ---------- */
+@media (max-width: 1180px) {
+  .page { padding: 24px 24px 48px; }
+  .topbar { padding: 0 16px; }
+  .searchbtn { min-width: 240px; }
+  .detail__in { padding: 20px 24px 48px; }
+  .reg-cols { grid-template-columns: minmax(0, 1fr); }
+}
+/* три плитки под картой на главной помещаются и на средней ширине */
+@media (min-width: 721px) and (max-width: 1180px) {
+  .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 1100px) {
+  .work { grid-template-columns: 320px minmax(0, 1fr); }
+  .searchbtn { min-width: 0; }
+  .searchbtn .kbd { display: none; }
+  .today { display: none; }
+}
+
+/* ---------- планшет по вертикали и телефон ---------- */
+@media (max-width: 900px) {
+  /* боковая панель превращается в нижнюю полосу вкладок */
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .rail {
+    position: fixed; top: auto; left: 0; right: 0; bottom: 0; height: calc(58px + env(safe-area-inset-bottom)); width: 100%;
+    flex-direction: row; align-items: center; justify-content: space-between; gap: 2px; padding: 0 6px env(safe-area-inset-bottom);
+    border-right: 0; border-top: 1px solid var(--border); z-index: 30;
+    background: color-mix(in srgb, var(--bg) 94%, transparent); backdrop-filter: blur(10px);
+  }
+  .rail__logo, .rail .spacer { display: none; }
+  .rail__item { flex: 1 1 0; width: auto; max-width: 56px; height: 46px; }
+  .rail__item[aria-current="page"]::before {
+    left: 50%; right: auto; top: -6px; bottom: auto; width: 22px; height: 3px; transform: translateX(-50%); border-radius: 0 0 3px 3px;
+  }
+  .rail__count { top: 4px; right: 50%; margin-right: -20px; }
+  .rail .menu-wrap { flex: none; margin-left: 4px; }
+  .rail .menu, .rail .menu--left { left: auto; right: 0; }
+  .main { padding-bottom: calc(58px + env(safe-area-inset-bottom)); }
+  .toasts { bottom: calc(74px + env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); }
+
+  /* верхняя строка: путь сжимается, поиск остаётся значком */
+  .topbar { gap: 8px; padding: 0 12px; }
+  .crumbs { min-width: 0; flex: 1 1 auto; overflow: hidden; white-space: nowrap; }
+  .crumbs > * { flex: none; }
+  .crumbs b { overflow: hidden; text-overflow: ellipsis; }
+  .crumbs > .icon:first-child, .crumbs > a:first-of-type, .crumbs > a:first-of-type + .icon { display: none; }
+  .topbar > .spacer { display: none; }
+  .searchbtn { width: 36px; min-width: 36px; padding: 0; justify-content: center; flex: none; }
+  .searchbtn span { display: none; }
+  .iconbtn { flex: none; }
+
+  .page { padding: 20px 18px 40px; }
+  .page__head { flex-wrap: wrap; gap: 12px 16px; }
+  .detail__in { padding: 16px 18px 40px; }
+
+  /* обращения: очередь и карточка — по очереди, как список и экран записи */
+  .work { display: block; height: auto; }
+  .work .queue { border-right: 0; min-height: calc(100vh - var(--topbar)); }
+  .work.has-selection .queue { display: none; }
+  .work:not(.has-selection) .detail { display: none; }
+  .queue__head { position: sticky; top: var(--topbar); z-index: 4; background: var(--bg); }
+  .queue__list { overflow: visible; }
+  .detail { overflow: visible; }
+  .detail__in { max-width: none; }
+  .work__back {
+    display: inline-flex; align-items: center; gap: 6px; margin: 12px 18px 0; color: var(--accent); font-size: 13px; font-weight: 500;
+  }
+  .work__back .icon { transform: rotate(180deg); }
+  .work:not(.has-selection) .work__back { display: none; }
+
+  /* «Выезды» и «Сроки» уже складываются в один столбец; карта не липнет */
+  .visits__side { position: static; }
+
+  /* таблица нагрузки: полоса и второстепенные числа скрыты, остаются имя, «в работе», «срочные» */
+  .load { grid-template-columns: minmax(0, 1fr) 72px 72px; gap: 0 12px; }
+  .load__h:nth-child(2), .load__h:nth-child(5), .load__h:nth-child(6), .load__h:nth-child(7), .load__h:nth-child(8),
+  .load__row > :nth-child(2), .load__row > :nth-child(5), .load__row > :nth-child(6), .load__row > :nth-child(7), .load__row > :nth-child(8) { display: none; }
+  .load__h:nth-child(3)::before { content: "В работе"; }
+
+  .tabs { overflow-x: auto; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { flex: none; }
+  .menu { max-width: calc(100vw - 24px); }
+}
+
+/* ---------- телефон ---------- */
+@media (max-width: 640px) {
+  .page { padding: 16px 14px 32px; }
+  .page__title { font-size: 20px; line-height: 26px; }
+  .page__head { margin-bottom: 16px; }
+  .page__head .input, .page__head .select { flex: 1 1 140px; width: auto; }
+
+  .hello { flex-wrap: wrap; gap: 12px; }
+  .hello > div { flex: 1 1 100%; }
+  .hello .spacer { display: none; }
+  .hello .btn { flex: 1 1 auto; }
+  .hello__title { font-size: 22px; line-height: 28px; }
+
+  .card__head { padding: 14px 14px 0; flex-wrap: wrap; }
+  .card__body { padding: 14px 14px 16px; }
+  .card__foot { padding: 12px 14px; flex-wrap: wrap; }
+  .row { padding: 12px 14px; }
+  .stat { padding: 12px 14px 14px; }
+  .stat__value { font-size: 26px; line-height: 30px; }
+  .grid { gap: 12px; }
+  .grid--2, .grid--3, .grid--1-2 { grid-template-columns: minmax(0, 1fr); }
+  .reg-kpi5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  /* главная: подпись и легенда над картой, а не поверх неё */
+  .plan__head { padding: 14px 14px 10px; }
+  .todo { padding: 10px 14px; }
+  .plan__rest, .plan__foot { padding-left: 14px; padding-right: 14px; }
+  .plan__foot { flex-wrap: wrap; }
+  .mapcard { display: flex; flex-direction: column; min-height: 0; flex: none; }
+  .mapcard__head { position: static; flex-direction: column; align-items: stretch; padding: 10px; pointer-events: auto; border-bottom: 1px solid var(--border); }
+  .mapcard__title { border: 0; background: none; padding: 0; }
+  .mapcard__legend { margin-left: 0; flex-wrap: wrap; white-space: normal; border: 0; background: none; padding: 0; }
+  .mapcard .home__map { position: relative; inset: auto; height: 340px; flex: none; }
+  .tiles { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .tile { padding: 12px 14px; }
+
+  /* карточка обращения */
+  .detail__in { padding: 14px 14px 32px; gap: 16px; }
+  .detail__title { font-size: 20px; line-height: 26px; }
+  .detail__meta { gap: 6px 10px; }
+  .next { padding: 14px; gap: 12px; }
+  .next__actions { width: 100%; margin-left: 0; flex-wrap: wrap; gap: 10px; }
+  .next__actions .btn--primary { flex: 1 1 auto; }
+  .steps .step { font-size: 11px; padding-right: 2px; }
+  .steps .step b { font-size: 11.5px; }
+  .norm { padding-left: 0; }
+  .quote { padding: 12px 14px; }
+  .offer { flex-wrap: wrap; padding: 14px; }
+  .banner { flex-wrap: wrap; padding: 12px 14px; }
+  .work__back { margin-left: 14px; }
+
+  /* очередь */
+  .queue__head { padding: 12px 14px 10px; }
+  .qrow { padding: 12px 14px 12px 16px; }
+  .queue__more { padding-left: 16px; }
+
+  /* сроки: строка в три яруса — вид и срок, адрес, специалист */
+  .dl__side { gap: 10px; }
+  .drow, .group__items .drow {
+    grid-template-columns: minmax(0, 1fr) auto; height: auto; gap: 2px 10px; padding: 10px 14px;
+  }
+  .group__items .drow { padding-left: 24px; }
+  .drow > :nth-child(1) { grid-column: 1; grid-row: 1; }
+  .drow > :nth-child(4) { grid-column: 2; grid-row: 1; justify-self: end; }
+  .drow > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; white-space: normal; overflow: visible; }
+  .drow > :nth-child(3) { grid-column: 1 / -1; grid-row: 3; justify-self: start; }
+  .drow > :nth-child(3):empty, .drow > :nth-child(5) { display: none; }
+  .drow__who { max-width: 100%; }
+  .dl__list .day__head { top: calc(var(--topbar) + 4px); }
+
+  /* выезды */
+  .visit { padding: 12px 14px; gap: 4px 10px; }
+  .visits .map { height: 300px; }
+  .visits__notes { min-width: 0; flex-basis: 100%; }
+  .start { padding: 12px 14px; }
+  .start__search { flex-wrap: wrap; }
+  .start__search .input { flex: 1 1 160px; }
+
+  /* нагрузка: раскрытый список специалиста */
+  .load__row, .load__detail { margin: 0 -14px; }
+  .load__row { padding: 0 14px; }
+  .load__detail .row { padding-left: 24px; }
+  .load__more { padding-left: 24px; }
+  .load__who, .load__sec { padding-left: 24px; }
+  .moves { font-size: 12.5px; }
+
+  /* дома и компании */
+  .reg-find { max-width: none; margin-bottom: 16px; }
+  .reg-side-head { padding: 12px 14px 0; }
+  .reg-table th:first-child, .reg-table td:first-child { padding-left: 14px; }
+  .reg-table th:last-child, .reg-table td:last-child { padding-right: 14px; }
+  .reg-table th.r { padding-left: 16px; }
+  .reg-feed > li { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 12px 14px; }
+  .reg-feed__when { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+  .reg-tabs { padding: 0 4px; }
+
+  /* окна — листом снизу */
+  dialog.modal, dialog.modal--wide {
+    width: 100%; max-width: 100%; max-height: 92vh; max-height: 92dvh; margin: auto 0 0 0; border-radius: 16px 16px 0 0;
+  }
+  .modal__head { padding: 14px 10px 12px 16px; }
+  .modal__body { padding: 16px; gap: 14px; }
+  .modal__foot { flex-wrap: wrap; justify-content: stretch; gap: 8px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
+  .modal__foot .btn { flex: 1 1 auto; }
+  .modal__note { max-width: none; flex: 1 1 100%; margin-right: 0; }
+  .textarea--letter { min-height: 220px; }
+  .input--date { width: 100%; }
+  .batch__to { grid-template-columns: 48px minmax(0, 1fr); }
+  .letter-to__row .btn { flex: 1 1 auto; }
+  dialog.palette { margin-top: 6vh; width: calc(100vw - 16px); }
+  .palette__list { max-height: 60vh; }
+}
+
+/* ---------- самые узкие телефоны ---------- */
+@media (max-width: 380px) {
+  .grid--kpi, .reg-kpi5 { grid-template-columns: minmax(0, 1fr); }
+  .rail__item { height: 42px; }
+  .since__item { height: auto; min-height: 30px; padding: 4px 10px; }
+  .steps .step b { font-size: 11px; }
+  .cell { padding: 3px 4px; }
+  .cell__n { font-size: 13px; }
+  .load { grid-template-columns: minmax(0, 1fr) 60px 60px; gap: 0 8px; }
+}
+
+/* ---------- палец вместо мыши: крупнее то, на что нажимают ---------- */
+@media (pointer: coarse) {
+  .btn { min-height: 40px; }
+  .btn--s { min-height: 36px; }
+  .iconbtn { width: 40px; height: 40px; }
+  .filter { height: 36px; padding: 0 14px; }
+  .segmented button { height: 34px; }
+  .tab { height: 44px; }
+  .menu__item, .palette__item { padding-top: 11px; padding-bottom: 11px; }
+  .row, .todo { min-height: 52px; }
+  .mapcard__chip { height: 34px; }
+  .cell { height: 48px; }
+  .check input { width: 20px; height: 20px; }
+  .more, .linkmore { min-height: 32px; }
+  /* на iOS поле меньше 16px при фокусе увеличивает страницу */
+  .input, .select, .textarea, .palette__input input, .batch__body { font-size: 16px; }
+  .input, .select { height: 44px; }
+}
+
+/* ---------- низкие окна (телефон на боку): не тратим высоту на отступы ---------- */
+@media (max-height: 480px) and (orientation: landscape) {
+  :root { --topbar: 44px; }
+  .rail { height: calc(48px + env(safe-area-inset-bottom)); }
+  .main { padding-bottom: calc(48px + env(safe-area-inset-bottom)); }
+  .rail__item { height: 38px; }
+  dialog.modal { max-height: 100vh; max-height: 100dvh; }
+}
+
+@media print {
+  .rail, .topbar, .toasts { display: none !important; }
+  .app { display: block; }
+  .work { display: block; height: auto; }
+}

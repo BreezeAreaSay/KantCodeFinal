@@ -1,7 +1,7 @@
 /* «Сроки» и «Нагрузка»: классы только этих двух экранов. Цвета и размеры — из tokens.css. */
 
 /* ---------- нагрузка: специалисты (перенесено из макета load.html) ---------- */
-.load { display: grid; grid-template-columns: 172px minmax(0, 1fr) 56px 76px 76px 92px; gap: 0 20px; align-items: center; }
+.load { display: grid; grid-template-columns: 172px minmax(0, 1fr) 56px 64px 72px minmax(0, 1.7fr) 96px 76px; gap: 0 20px; align-items: center; }
 .load__h { color: var(--text-3); font-size: 12.5px; padding: 0 0 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
 .load .r { text-align: right; font-variant-numeric: tabular-nums; }
 .load .meter__track { margin-top: 0; }
@@ -24,6 +24,13 @@
 .load__detail { grid-column: 1 / -1; margin: 0 -20px; background: var(--bg); border-bottom: 1px solid var(--border); }
 .load__detail .row { padding-left: 42px; }
 .load__detail .state { padding: 20px; }
+/* раскрытая строка администратора: округа, обращения, предписания, КНМ */
+.load__who { padding: 12px 20px 4px 42px; color: var(--text-2); font-size: 13px; }
+.load__sec { display: flex; align-items: baseline; gap: 10px; padding: 14px 20px 6px 42px; font-size: 12.5px; color: var(--text-3); }
+.load__sec b { color: var(--text-2); font-weight: 600; }
+.load__detail .row__title .secondary { margin-left: 4px; }
+.load__detail .state { padding: 6px 20px 12px 42px; text-align: left; }
+.load__districts { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: 13px; }
 .load__more { padding: 10px 20px 12px 42px; border-top: 1px solid var(--border); color: var(--text-3); font-size: 12.5px; }
 
 /* окно «Что кому передать»: одна таблица, группы «от кого → кому» */
@@ -34,14 +41,72 @@
 .moves__count { margin-left: 10px; color: var(--text-3); font-weight: 400; }
 .moves tbody tr.moves__group:hover { background: none; }
 
-/* ---------- сроки: вид срока, адрес и суть, плашка срока ---------- */
+/* ---------- сроки: календарь слева (выбор дня), фильтр по виду, справа короткий список по дням ---------- */
 .day__title .dot { display: inline-block; margin-right: 8px; vertical-align: 1px; }
-.due { display: grid; grid-template-columns: 184px minmax(0, 1fr) auto; gap: 2px 16px; align-items: center; padding: 12px 20px; }
-a.due:hover { background: var(--surface-2); }
-.due__kind { grid-row: 1 / span 2; }
-.due__kind .icon { color: var(--text-3); }
-.due__title { grid-column: 2; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.due__meta { grid-column: 2; color: var(--text-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.due__meta .tag-demo { margin-left: 6px; }
-.due__side { grid-row: 1 / span 2; grid-column: 3; display: flex; align-items: center; gap: 10px; color: var(--text-3); }
+.dl { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: start; }
+.dl__side { position: sticky; top: 76px; display: flex; flex-direction: column; gap: 12px; }
+.cal { padding: 14px 14px 12px; }
+.cal__head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+.cal__head b { font-size: 13.5px; font-weight: 600; }
+.cal__late { width: 100%; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; margin-bottom: 10px;
+  border: 0; border-radius: 8px; background: var(--surface-2); color: var(--text-2); font: inherit; font-size: 12.5px; }
+button.cal__late { cursor: pointer; }
+.cal__late b { margin-left: auto; font-weight: 600; color: var(--text); }
+.cal__late.is-hot { background: var(--critical-soft); color: var(--text); }
+.cal__late[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--accent); }
+.cal__dow, .cal__grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cal__dow span { font-size: 11px; color: var(--text-3); text-align: center; padding-bottom: 2px; }
+.cal__dow span:nth-child(n+6) { opacity: .6; }
+.cell { position: relative; min-width: 0; overflow: hidden; height: 44px; border: 0; border-radius: 7px; padding: 4px 5px; background: var(--surface-2);
+  color: var(--text); font: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; justify-content: space-between; }
+.cell__d { font-size: 10.5px; color: var(--text-3); line-height: 1; }
+.cell__n { font-size: 15px; font-weight: 600; line-height: 1; align-self: flex-end; font-variant-numeric: tabular-nums; }
+.cell--off { background: none; cursor: default; }
+.cell--off .cell__d { opacity: .45; }
+.cell--zero .cell__n { color: var(--text-3); font-weight: 400; font-size: 12px; }
+.cell--we { opacity: .75; }
+.cell[data-l="1"] { background: color-mix(in srgb, var(--accent) 12%, var(--surface-2)); }
+.cell[data-l="2"] { background: color-mix(in srgb, var(--accent) 22%, var(--surface-2)); }
+.cell[data-l="3"] { background: color-mix(in srgb, var(--accent) 34%, var(--surface-2)); }
+.cell[data-l="4"] { background: color-mix(in srgb, var(--accent) 50%, var(--surface-2)); }
+.cell--today { box-shadow: inset 0 0 0 1.5px var(--text-2); }
+.cell--today .cell__d { color: var(--text); font-weight: 600; }
+.cell[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--accent); }
+.cell__hot { position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--critical); }
+.cal__foot { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 11px; color: var(--text-3); }
+.cal__foot i { width: 12px; height: 12px; border-radius: 3px; background: var(--surface-2); }
+.cal__foot i:nth-of-type(2) { background: color-mix(in srgb, var(--accent) 12%, var(--surface-2)); }
+.cal__foot i:nth-of-type(3) { background: color-mix(in srgb, var(--accent) 22%, var(--surface-2)); }
+.cal__foot i:nth-of-type(4) { background: color-mix(in srgb, var(--accent) 34%, var(--surface-2)); }
+.cal__foot i:nth-of-type(5) { background: color-mix(in srgb, var(--accent) 50%, var(--surface-2)); }
+.cal__reset { margin-left: auto; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; padding: 0; }
+.kinds { padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.kinds button { display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 10px; border: 0; border-radius: 7px; background: none;
+  color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
+.kinds button .icon { color: var(--text-3); }
+.kinds button b { margin-left: auto; font-weight: 500; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.kinds button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); font-weight: 500; }
+.kinds button[aria-pressed="true"] b { color: var(--text); }
+.kinds button:disabled { opacity: .45; cursor: default; }
+.dl__list .day__head { position: sticky; top: 56px; z-index: 2; background: var(--bg); padding: 8px 0 6px; margin-bottom: 0; }
+.dl__list .day + .day { margin-top: 12px; }
+.drow { display: grid; grid-template-columns: 172px minmax(0, 1fr) auto auto 16px; gap: 14px; align-items: center; height: 42px; padding: 0 14px 0 16px;
+  color: inherit; text-decoration: none; cursor: pointer; }
+.drow:hover { background: var(--surface-2); }
+.drow__main { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.drow__main b { font-weight: 500; }
+.drow__main span { color: var(--text-3); }
+.drow__main .tag-demo { margin-left: 6px; vertical-align: 1px; }
+.drow__who { font-size: 11.5px; color: var(--text-3); padding: 2px 7px; border-radius: 5px; background: var(--surface-2); }
+.drow__chev { color: var(--text-3); }
+button.drow { width: 100%; border: 0; background: none; font: inherit; text-align: left; }
+.drow__who { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group > .drow { font-weight: 400; }
+.group__more { color: var(--text-3); }
+.group__toggle .drow__chev { transition: transform .15s; }
+.group.is-open .group__toggle .drow__chev { transform: rotate(90deg); }
+.group__items { border-top: 1px solid var(--border); background: color-mix(in srgb, var(--surface-2) 45%, var(--surface)); }
+.group__items .drow { padding-left: 40px; grid-template-columns: 148px minmax(0, 1fr) auto auto 16px; }
+.group__items .drow + .drow { border-top: 1px solid var(--border); }
 .due-more { margin-top: 16px; color: var(--text-3); font-size: 12.5px; text-align: center; }
+@media (max-width: 900px) { .dl { grid-template-columns: 1fr; } .dl__side { position: static; } }

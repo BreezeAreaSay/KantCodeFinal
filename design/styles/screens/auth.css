@@ -1,0 +1,59 @@
+.signin {
+  width: min(100% - 32px, 920px);
+  min-height: 100dvh;
+  margin-inline: auto;
+  padding: clamp(24px, 7vh, 80px) 0 40px;
+}
+.signin__brand { display: flex; align-items: center; gap: 12px; margin-bottom: 32px; font-size: 15px; font-weight: 650; }
+.signin__brand .rail__logo { flex: none; margin: 0; }
+.signin__grid { display: grid; grid-template-columns: minmax(0, 480px); gap: 16px; }
+.signin__grid--demo { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+.signin__panel {
+  min-width: 0;
+  align-self: start;
+  padding: clamp(20px, 4vw, 36px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.signin__panel h1 { margin-bottom: 24px; font-size: clamp(23px, 3vw, 32px); line-height: 1.15; letter-spacing: -.025em; }
+.signin__panel h2 { font-size: 18px; font-weight: 600; }
+.signin__form, .signin__esia { display: grid; gap: 14px; }
+.signin__form .input, .signin__panel .btn { min-height: 44px; }
+.signin__panel .btn { justify-content: center; }
+.signin__esia { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--border); }
+.signin__esia p, .signin__demo > p { color: var(--text-2); font-size: 13px; }
+.signin__error { color: var(--critical); }
+.signin__demo > p { margin-top: 6px; }
+.signin__accounts { display: grid; gap: 6px; margin-top: 16px; }
+.signin__account {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  padding: 8px 12px;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  cursor: pointer;
+}
+.signin__account:hover { border-color: var(--border-strong); background: var(--surface-2); }
+.signin__account small { display: block; color: var(--text-2); font-size: 12px; }
+.signin__inspectors { margin-top: 12px; }
+.signin__inspectors summary { min-height: 44px; padding-block: 12px; cursor: pointer; }
+.signin__inspectors .signin__accounts { max-height: 300px; margin-top: 0; padding: 3px; overflow-y: auto; }
+.signin__demo .signin__demo-password { margin-top: 12px; }
+.department__tabs, .department__pager { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block: 16px; }
+.department__tab.is-active { color: var(--accent); background: var(--accent-soft); }
+.department__table { overflow-x: auto; }
+.department__pager { justify-content: center; }
+.app--workspace .work--read-only { grid-template-columns: minmax(0, 1fr); }
+.work--read-only .detail { max-width: 1360px; width: 100%; margin-inline: auto; }
+
+@media (max-width: 700px) {
+  .signin__grid--demo { grid-template-columns: minmax(0, 1fr); }
+  .signin__brand { margin-bottom: 20px; }
+  .department .page__head { flex-wrap: wrap; }
+}

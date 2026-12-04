@@ -1,12 +1,10 @@
 //! «Нагрузка»: кто сколько ведёт и что можно передать. Разметка и классы — из макета `design/load.html`.
+use chrono::{Days, NaiveDate};
 use dto::{
-    InspectorId, InspectorLoad, LoadApplyBody, LoadApplyResponse, LoadMove, LoadResponse, LoadSuggestion, QueueFilters, QueueResponse,
+    InspectorDetail, InspectorId, InspectorLoad, LoadApplyBody, LoadApplyResponse, LoadMove, LoadResponse, LoadSuggestion,
     SuggestedMove,
 };
 use inspector_web_ui::prelude::*;
-
-/// Сколько обращений специалиста показываем в раскрытой строке.
-const FIRST: u32 = 10;
 
 /// Числа для плиток: всё считается из ответа `/api/load`.
 struct Summary {
@@ -107,38 +105,100 @@ fn moves_table(app: App, moves: Vec<SuggestedMove>) -> impl IntoView {
     }
 }
 
-/// Первые обращения специалиста по приоритету: раскрытая строка таблицы.
+/// Закреплённые округа в одну ячейку таблицы: два названия и «и ещё N»; полный список — в подсказке.
+fn districts_short(list: &[String]) -> String {
+    match list {
+        [] => "—".to_string(),
+        [a, b] => format!("{a}, {b}"),
+        [a] => a.clone(),
+        [a, b, rest @ ..] => format!("{a}, {b} и ещё {}", rest.len()),
+    }
+}
+
+/// Заголовок блока в раскрытой строке: «Предписания · 3».
+fn section_head(title: &'static str, note: String) -> impl IntoView {
+    view! { <div class="load__sec"><b>{title}</b>{(!note.is_empty()).then(|| view! { <span>{note}</span> })}</div> }
+}
+
+/// Раскрытая строка специалиста: открытые обращения по приоритету, действующие предписания и плановые КНМ со ссылками.
 #[component]
-fn InspectorAppeals(id: InspectorId) -> impl IntoView {
-    let queue = use_query(
-        move || id,
-        |id| async move {
-            let filters = QueueFilters { assignee: Some(id), limit: Some(FIRST), ..Default::default() };
-            api::get_with::<QueueResponse, _>("/api/queue", &filters).await
-        },
-    );
-    move || match (queue.data.get(), queue.error.get()) {
-        (Some(q), _) if q.items.is_empty() => view! { <EmptyState>"У специалиста нет открытых обращений"</EmptyState> }.into_any(),
-        (Some(q), _) => {
-            let shown = q.items.len() as i64;
-            let note = if q.total > shown {
-                format!("Первые {} из {} — по приоритету", format::number(shown), format::number(q.total))
+fn InspectorHands(id: InspectorId, today: NaiveDate, districts: Vec<String>) -> impl IntoView {
+    let detail = use_query(move || id, |id| async move { api::get::<InspectorDetail>(&format!("/api/management/inspectors/{id}")).await });
+    let here = routes::here();
+    let week_end = today.checked_add_days(Days::new(7)).unwrap_or(today);
+    move || match (detail.data.get(), detail.error.get()) {
+        (Some(d), _) => {
+            let shown = d.appeals.len() as i64;
+            let appeals_note = if d.appeals_total > shown {
+                format!("первые {} из {} — по приоритету", format::number(shown), format::number(d.appeals_total))
             } else {
-                format!("Все {} — по приоритету", format::count(q.total, format::APPEALS))
+                format!("все {} — по приоритету", format::number(d.appeals_total))
+            };
+            let districts_line = if districts.is_empty() {
+                "Округа не закреплены".to_string()
+            } else {
+                format!("Закреплён за: {}", districts.join(", "))
             };
             view! {
+                <div class="load__who">{districts_line}</div>
+                {section_head("Открытые обращения", if d.appeals.is_empty() { String::new() } else { appeals_note })}
+                {d.appeals.is_empty().then(|| view! { <EmptyState>"У специалиста нет открытых обращений"</EmptyState> })}
                 <ul class="rows">
-                    {q.items.into_iter().map(|it| view! {
+                    {d.appeals.into_iter().map(|it| view! {
                         <li>
-                            <A href=routes::appeal(it.id) attr:class="row">
-                                <div class="row__title"><SeverityDot severity=it.severity.get() label=it.severity_label/><span>{it.problem.label}</span></div>
+                            <A href=move || routes::with_back(&routes::appeal(it.id), &here.get()) attr:class="row">
+                                <div class="row__title"><SeverityDot severity=it.severity.get()/><span>{it.problem}</span></div>
                                 <div class="row__meta">{it.address.unwrap_or_else(|| "адрес не указан".to_string())}</div>
                                 <div class="row__side"><DueChip days=i64::from(it.days_left)/><Icon name="chevron-right"/></div>
                             </A>
                         </li>
                     }).collect_view()}
                 </ul>
-                <div class="load__more">{note}</div>
+                {section_head("Действующие предписания", if d.prescriptions.is_empty() { String::new() } else { format::number(d.prescriptions.len() as i64) })}
+                {d.prescriptions.is_empty().then(|| view! { <EmptyState>"Действующих предписаний нет"</EmptyState> })}
+                <ul class="rows">
+                    {d.prescriptions.into_iter().map(|p| {
+                        let overdue = p.status.as_deref().is_some_and(|s| s.starts_with("срок истёк"));
+                        let when = [
+                            p.deadline.map(|d| format!("срок до {}", format::date_short(d))),
+                            p.check_date.map(|d| format!("проверка {}", format::date_short(d))),
+                        ].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                        let address = p.address.clone().unwrap_or_else(|| "адрес не указан".to_string());
+                        let inner = view! {
+                            <div class="row__title"><span>{p.violation.clone().unwrap_or_else(|| "Предписание".to_string())}</span>
+                                {p.number.clone().map(|n| view! { <span class="secondary">{format!(" № {n}")}</span> })}
+                                {p.demo.then(|| view! { <DemoTag/> })}</div>
+                            <div class="row__meta">{format!("{address} · {when}")}</div>
+                            <div class="row__side">
+                                <span class=if overdue { "chip chip--critical" } else { "chip" }>{p.status.clone().unwrap_or_default()}</span>
+                                {p.house_id.is_some().then(|| view! { <Icon name="chevron-right"/> })}
+                            </div>
+                        };
+                        match p.house_id {
+                            Some(house) => view! { <li><A href=move || routes::with_back(&routes::house(house), &here.get()) attr:class="row">{inner}</A></li> }.into_any(),
+                            None => view! { <li><div class="row">{inner}</div></li> }.into_any(),
+                        }
+                    }).collect_view()}
+                </ul>
+                {section_head("Плановые КНМ", if d.knm.is_empty() { String::new() } else { format::number(d.knm.len() as i64) })}
+                {d.knm.is_empty().then(|| view! { <EmptyState>"Плановых контрольных мероприятий нет"</EmptyState> })}
+                <ul class="rows">
+                    {d.knm.into_iter().map(|k| {
+                        let soon = k.date <= week_end;
+                        view! {
+                            <li>
+                                <A href=move || routes::with_back(&routes::appeal(k.appeal_id), &here.get()) attr:class="row">
+                                    <div class="row__title"><span>{k.problem}</span><span class="secondary">{format!(" · обращение № {}", k.appeal_id)}</span></div>
+                                    <div class="row__meta">{k.address.unwrap_or_else(|| "адрес не указан".to_string())}</div>
+                                    <div class="row__side">
+                                        <span class=if soon { "chip chip--warning" } else { "chip" }>{format::date_with_weekday(k.date)}</span>
+                                        <Icon name="chevron-right"/>
+                                    </div>
+                                </A>
+                            </li>
+                        }
+                    }).collect_view()}
+                </ul>
             }.into_any()
         }
         (None, Some(e)) => view! { <div style="padding:12px 20px"><ErrorBox message=e.message/></div> }.into_any(),
@@ -148,8 +208,34 @@ fn InspectorAppeals(id: InspectorId) -> impl IntoView {
 
 #[component]
 pub fn LoadPage() -> impl IntoView {
-    let app = use_app();
     set_crumbs(|| vec![Crumb::here("Нагрузка")]);
+    view! {
+        <main class="page">
+            <div class="page__head">
+                <div>
+                    <h1 class="page__title">"Нагрузка"</h1>
+                    <p class="page__sub">"Кто сколько ведёт и что можно передать, чтобы сроки не горели"</p>
+                </div>
+            </div>
+            <LoadPanel/>
+        </main>
+    }
+}
+
+/// Выбранный на карте округ: его название и сколько открытых обращений округа у каждого специалиста.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadFocus {
+    pub district: String,
+    pub open: Vec<(InspectorId, i64)>,
+    /// Закреплённые за округом: они идут первыми и подсвечены.
+    pub assigned: Vec<InspectorId>,
+}
+
+/// Плитки нагрузки, предложение передачи и таблица специалистов. С `focus` сверху закреплённые за выбранным округом,
+/// у остальных цифра у имени показывает, сколько обращений округа они всё же ведут, а те, у кого их нет, приглушены.
+#[component]
+pub fn LoadPanel(#[prop(into, optional)] focus: Signal<Option<LoadFocus>>) -> impl IntoView {
+    let app = use_app();
     let load = use_query(|| (), |_| async { api::get::<LoadResponse>("/api/load").await });
     let suggest = use_query(|| (), |_| async { api::get::<LoadSuggestion>("/api/load/suggest").await });
     let limit = Memo::new(move |_| suggest.data.with(|s| s.as_ref().map(|s| s.limit)));
@@ -167,7 +253,7 @@ pub fn LoadPage() -> impl IntoView {
         if moves.is_empty() {
             return;
         }
-        let body = LoadApplyBody { moves, author: Some(app.inspector.get_untracked()) };
+        let body = LoadApplyBody { moves, author: None };
         apply.run(async move { api::post::<LoadApplyResponse, _>("/api/load/apply", &body).await }, move |done| {
             apply.toaster.show(format!("Передано {}", format::count(done.moved, format::APPEALS)));
             list_open.try_set(false);
@@ -176,14 +262,6 @@ pub fn LoadPage() -> impl IntoView {
     let transfer_label = move || if apply.busy.get() { "Передаём…" } else { "Передать" };
 
     view! {
-        <main class="page">
-            <div class="page__head">
-                <div>
-                    <h1 class="page__title">"Нагрузка"</h1>
-                    <p class="page__sub">"Кто сколько ведёт и что можно передать, чтобы сроки не горели"</p>
-                </div>
-            </div>
-
             {move || match (load.data.get(), load.error.get()) {
                 (Some(data), _) => match summarize(&data.inspectors) {
                     Some(s) => {
@@ -262,38 +340,61 @@ pub fn LoadPage() -> impl IntoView {
 
             {move || load.data.get().filter(|d| !d.inspectors.is_empty()).map(|data| {
                 let limit = limit.get();
+                let today = data.today;
+                let selected = focus.get();
+                let assigned = selected.as_ref().map(|f| f.assigned.clone()).unwrap_or_default();
                 let mut list = data.inspectors;
-                list.sort_by(|a, b| b.open.cmp(&a.open).then(a.id.cmp(&b.id)));
+                // закреплённые за выбранным округом — сверху, дальше по числу открытых
+                list.sort_by(|a, b| assigned.contains(&b.id).cmp(&assigned.contains(&a.id)).then(b.open.cmp(&a.open)).then(a.id.cmp(&b.id)));
                 let average = list.iter().map(|i| i.open).sum::<i64>() as f64 / list.len() as f64;
-                let scale = scale_max(list.first().map(|i| i.open).unwrap_or(0));
+                let scale = scale_max(list.iter().map(|i| i.open).max().unwrap_or(0));
                 view! {
                     <section class="card" style="margin-top:16px" class:is-stale=move || load.loading.get()>
-                        <div class="card__head"><h2 class="card__title">"Специалисты"</h2><span class="card__note">"черта на полосе — среднее по отделу"</span></div>
+                        <div class="card__head">
+                            <h2 class="card__title">"Специалисты"</h2>
+                            <span class="card__note">{move || match focus.get() {
+                                Some(f) => format!("подсвечены закреплённые за округом «{}» · цифра у имени — открытые обращения этого округа", f.district),
+                                None => "черта на полосе — среднее по отделу · строка раскрывается: обращения, предписания, КНМ".to_string(),
+                            }}</span>
+                        </div>
                         <div class="card__body">
                             <div class="load">
                                 <div class="load__h">"Специалист"</div><div class="load__h">"В работе"</div><div class="load__h r"></div>
-                                <div class="load__h r">"Срочные"</div><div class="load__h r">"До 5 дней"</div><div class="load__h r">"Выезды, 7 дн."</div>
+                                <div class="load__h r">"Срочные"</div><div class="load__h r">"До 5 дней"</div>
+                                <div class="load__h">"Закреплённые округа"</div>
+                                <div class="load__h r" title="Действующие предписания">"Предписания"</div>
+                                <div class="load__h r" title="Контрольные мероприятия на ближайшие 7 дней">"КНМ, 7 дн."</div>
                                 {list.into_iter().map(|i| {
                                     let id = i.id;
                                     let is_open = move || opened.get() == Some(id);
-                                    let visits_class = if i.visits_7d > 0 { "r secondary" } else { "r muted" };
+                                    let in_focus = move || focus.with(|f| f.as_ref().map(|f| f.open.iter().find(|(who, _)| *who == id).map_or(0, |(_, n)| *n)));
+                                    let is_assigned = move || focus.with(|f| f.as_ref().is_some_and(|f| f.assigned.contains(&id)));
+                                    let zero = |n: i64| if n > 0 { "r secondary" } else { "r muted" };
+                                    let zero_text = |n: i64| if n > 0 { format::number(n) } else { "—".to_string() };
+                                    let all_districts = i.districts.join(", ");
                                     view! {
                                         // щелчок ловит вся строка; кнопка в первой ячейке — чтобы строка раскрывалась с клавиатуры
-                                        <div class="load__row" on:click=move |_| opened.update(|o| *o = if *o == Some(id) { None } else { Some(id) })>
-                                            <button class="load__name" aria-expanded=move || is_open().to_string() title="Показать обращения специалиста">
+                                        <div class="load__row" class:is-dim=move || !is_assigned() && in_focus() == Some(0) class:is-assigned=is_assigned
+                                            on:click=move |_| opened.update(|o| *o = if *o == Some(id) { None } else { Some(id) })>
+                                            <button class="load__name" aria-expanded=move || is_open().to_string() title="Показать обращения, предписания и КНМ специалиста">
                                                 <Icon name="chevron-right" class="icon--s"/>
                                                 <b>{i.name.clone()}</b>
                                                 {move || (app.inspector.get() == id).then(|| view! { <span class="chip chip--outline you">"вы"</span> })}
+                                                {move || in_focus().filter(|n| *n > 0).map(|n| view! {
+                                                    <span class="load__focus" title=format!("В выбранном округе: {}", format::count(n, format::APPEALS))>{format::number(n)}</span>
+                                                })}
                                             </button>
                                             <MeterBar value=i.open as f64 max=scale tick=average serious=is_over(&i, limit)/>
                                             <div class="r"><b>{format::number(i.open)}</b></div>
                                             <div class="r secondary">{format::number(i.urgent)}</div>
                                             <div class="r secondary">{format::number(i.reply_soon)}</div>
-                                            <div class=visits_class>
-                                                {if i.visits_7d > 0 { format::number(i.visits_7d) } else { "—".to_string() }}
-                                            </div>
+                                            <div class="load__districts" title=all_districts>{districts_short(&i.districts)}</div>
+                                            <div class=zero(i.prescriptions)>{zero_text(i.prescriptions)}</div>
+                                            <div class=zero(i.knm_7d)>{zero_text(i.knm_7d)}</div>
                                         </div>
-                                        <Show when=is_open><div class="load__detail"><InspectorAppeals id=id/></div></Show>
+                                        <Show when=is_open>
+                                            <div class="load__detail"><InspectorHands id=id today=today districts=i.districts.clone()/></div>
+                                        </Show>
                                     }
                                 }).collect_view()}
                             </div>
@@ -311,6 +412,5 @@ pub fn LoadPage() -> impl IntoView {
                 {move || apply.error.get().map(|e| view! { <ErrorBox message=e/> })}
                 {move || suggest.data.get().map(|s| moves_table(app, s.moves))}
             </Modal>
-        </main>
     }
 }
