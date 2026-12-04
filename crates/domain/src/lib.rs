@@ -20,6 +20,7 @@ pub mod address;
 pub mod anonymize;
 pub mod calendar;
 pub mod districts;
+pub mod inbox;
 pub mod intake;
 pub mod letters;
 pub mod priority;

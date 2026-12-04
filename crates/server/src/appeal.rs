@@ -7,7 +7,7 @@ use deadpool_postgres::GenericClient;
 use inspector_domain::MatchedBy;
 use inspector_domain::steps::{self, Related, StepState, ddmm};
 use inspector_dto::{
-    AppealDetail, AppealEvent, AppealProblem, AppealState, CitizenAnswerKind, DraftKind, EventType,
+    AppealDetail, AppealEvent, AppealStage, AppealProblem, AppealState, CitizenAnswerKind, DraftKind, EventType,
     Hint, HintSuggest, NextStep, ProblemRef, Reason, RelatedAppeal, Severity,
 };
 use tokio_postgres::types::Json as PgJson;
@@ -92,7 +92,7 @@ pub async fn appeal_detail(
     let Some(a) = db::opt(
         db,
         "select id, source, received, subject, subsubject, house_id, address, applicant, description, answer, apartment,
-                problem_code, problem_by, problem_about, is_open, assignee
+                problem_code, problem_by, problem_about, is_open, assignee, stage
            from appeals where id = $1",
         &[&appeal_id],
     )
@@ -282,6 +282,7 @@ pub async fn appeal_detail(
         answer: a.try_get("answer")?,
         is_open,
         assignee: a.try_get("assignee")?,
+        stage: if a.try_get::<_, String>("stage")? == "admin" { AppealStage::Admin } else { AppealStage::Inspector },
         problem: AppealProblem {
             code: problem.code,
             label: problem.label,

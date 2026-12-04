@@ -118,6 +118,9 @@ pub fn event_title(kind: EventType) -> &'static str {
         EventType::Assigned => "Передано другому специалисту",
         EventType::Closed => "Обращение закрыто",
         EventType::Reopened => "Обращение возвращено в работу",
+        EventType::OmsuRequestSent => "Запрос в администрацию отправлен",
+        EventType::AnswerReceived => "Ответ на запрос получен",
+        EventType::HandedOver => "Передано инспектору",
     }
 }
 

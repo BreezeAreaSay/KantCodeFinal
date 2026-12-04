@@ -129,7 +129,7 @@ pub async fn recompute(
     appeal_ids: Option<&[i64]>,
     today: NaiveDate,
 ) -> ApiResult<i64> {
-    const APPEALS: &str = "select a.id, a.received, a.subsubject, a.problem_code, a.house_id, a.applicant, c.rating_score
+    const APPEALS: &str = "select a.id, a.received, a.subsubject, a.problem_code, a.house_id, a.applicant, a.stage, c.rating_score
         from appeals a left join houses h on h.id = a.house_id left join companies c on c.inn = h.uk_inn
         where ";
     let rows = match appeal_ids {
@@ -248,8 +248,9 @@ pub async fn recompute(
                 .unwrap_or(i32::MAX),
             repeat_applicant: repeat.contains(id),
             prescription,
-            // проверка назначена — срок инспектора выполнен и приоритет не поднимает
-            inspection_planned: t.knm_date.is_some(),
+            // проверка назначена — срок инспектора выполнен и приоритет не поднимает; у обращения на этапе
+            // администратора срока проверки инспектору нет, пока его не передали
+            inspection_planned: t.knm_date.is_some() || r.try_get::<_, &str>("stage")? == "admin",
             uk_rating: r.try_get("rating_score")?,
             manual: t.manual.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
         };

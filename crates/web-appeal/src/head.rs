@@ -40,7 +40,8 @@ pub(crate) fn Head(appeal: Appeal) -> impl IntoView {
     // после итогового ответа срок уже ни о чём не говорит
     let due = a.state.as_ref().filter(|s| a.is_open && s.citizen_status != CitizenStatus::Final).map(|s| (s.reply_due, i64::from(s.days_left)));
     // срок инспектора виден, пока обращение открыто: до назначения — когда организовать проверку, после — её дата
-    let inspect = a.state.as_ref().filter(|_| a.is_open).map(inspect_chip);
+    // у обращения на этапе администратора срока проверки инспектору нет
+    let inspect = a.state.as_ref().filter(|_| a.is_open && a.stage == dto::AppealStage::Inspector).map(inspect_chip);
     let address = a.address.as_deref().map(format::address_short).filter(|s| !s.is_empty());
     let here = routes::here();
     let place = match (&a.house, address) {

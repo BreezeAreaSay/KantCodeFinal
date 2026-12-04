@@ -118,6 +118,7 @@ mod tests {
             answer: None,
             is_open: true,
             assignee: Some(1),
+            stage: dto::AppealStage::Inspector,
             problem: AppealProblem {
                 code: "roof_leak".into(),
                 label: "Протечка кровли".into(),

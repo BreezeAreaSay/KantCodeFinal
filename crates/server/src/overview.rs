@@ -30,14 +30,14 @@ pub async fn overview(State(app): State<AppState>, q: Query) -> ApiResult<Json<O
     let first_open: Option<NaiveDate> = db::one(
         &db,
         "select min(a.received) as d from appeal_state s join appeals a on a.id = s.appeal_id
-           where a.is_open and a.assignee = $1 and s.citizen_status <> 'итоговый ответ'",
+           where a.is_open and a.stage = 'inspector' and a.assignee = $1 and s.citizen_status <> 'итоговый ответ'",
         &[&assignee],
     )
     .await?
     .try_get("d")?;
     let mine = db::rows(
         &db,
-        &format!("{QUEUE_SQL} where a.is_open and a.assignee = $1 order by s.score desc, a.received, a.id"),
+        &format!("{QUEUE_SQL} where a.is_open and a.stage = 'inspector' and a.assignee = $1 order by s.score desc, a.received, a.id"),
         &[&assignee],
     )
     .await?;

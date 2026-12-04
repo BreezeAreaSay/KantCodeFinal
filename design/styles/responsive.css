@@ -285,3 +285,5 @@ img, svg, video, canvas { max-width: 100%; }
   .app { display: block; }
   .work { display: block; height: auto; }
 }
+
+@media (max-width: 600px) { .calendar-cell { height: 96px; } }
