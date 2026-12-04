@@ -16,6 +16,7 @@ use crate::deadlines::deadline_items;
 use crate::error::ApiResult;
 use crate::houses::hot_houses;
 use crate::params::{Query, inspector_id};
+use crate::plan;
 use crate::queue::{QUEUE_SQL, queue_counts, queue_rows};
 use crate::visits::visits_of;
 
@@ -34,12 +35,13 @@ pub async fn overview(State(app): State<AppState>, q: Query) -> ApiResult<Json<O
     )
     .await?
     .try_get("d")?;
-    let take = db::rows(
+    let mine = db::rows(
         &db,
-        &format!("{QUEUE_SQL} where a.is_open and a.assignee = $1 order by s.score desc, a.received, a.id limit 5"),
+        &format!("{QUEUE_SQL} where a.is_open and a.assignee = $1 order by s.score desc, a.received, a.id"),
         &[&assignee],
     )
     .await?;
+    let mine = queue_rows(&db, &app, &mine).await?;
     let deadlines = deadline_items(&db, &app, today, None, Some(assignee)).await?;
     let trips = visits_of(&db, &app, today, Some(assignee), (None, None), true).await?;
     // год назад — тот же день недели, поэтому сдвиг на 364 дня, а не на 365
@@ -71,7 +73,7 @@ pub async fn overview(State(app): State<AppState>, q: Query) -> ApiResult<Json<O
             }
         })
         .collect();
-    let hot = hot_houses(&db, today, 5)
+    let hot: Vec<HotHouse> = hot_houses(&db, today, 5)
         .await?
         .into_iter()
         .map(|h| HotHouse {
@@ -83,6 +85,20 @@ pub async fn overview(State(app): State<AppState>, q: Query) -> ApiResult<Json<O
             open: h.open,
         })
         .collect();
+    let extra = plan::extra(
+        &db,
+        today,
+        assignee,
+        &mine,
+        &deadlines,
+        plan::Trips {
+            count: trips.points.len() as i64,
+            km: trips.km_straight,
+            first: trips.points.first().and_then(|p| p.address.clone()),
+        },
+        &hot,
+    )
+    .await?;
     let tomorrow = plus_days(today, 1);
     let on = |day: NaiveDate| deadlines.iter().filter(|i| i.date == day).count() as i64;
     Ok(Json(Overview {
@@ -92,7 +108,7 @@ pub async fn overview(State(app): State<AppState>, q: Query) -> ApiResult<Json<O
             all: queue_counts(&db, None).await?,
         },
         nearest_reply_due: first_open.map(|d| app.reply_due(d)),
-        take_now: queue_rows(&db, &app, &take).await?,
+        take_now: mine.iter().take(5).cloned().collect(),
         day: OverviewDay {
             visits: trips.points.len() as i64,
             visits_km: trips.km_straight,
@@ -109,5 +125,13 @@ pub async fn overview(State(app): State<AppState>, q: Query) -> ApiResult<Json<O
             days,
         },
         hot_houses: hot,
+        plan: extra.plan,
+        plan_rest: extra.plan_rest,
+        map: extra.map,
+        hot_points: extra.hot_points,
+        batches: extra.batches,
+        week: extra.week,
+        since: Some(extra.since),
+        result: Some(extra.result),
     }))
 }
