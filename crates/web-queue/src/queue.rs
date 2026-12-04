@@ -103,13 +103,53 @@ async fn load(scope: Scope, pages: u32, version: u32, prev: Option<Loaded>) -> R
 /// Строка очереди и подпись «Инспектор N» для области «Весь отдел».
 type Row = (QueueItem, Option<String>);
 
+/// Ближайший из двух сроков строки и подпись, какой это срок: «проверка» (организовать контрольное мероприятие,
+/// пока оно не назначено) или «ответ» (заявителю). Дней до срока; отрицательное — срок вышел.
+fn nearest_due(it: &QueueItem) -> (&'static str, i32) {
+    if it.knm_date.is_none() && it.inspect_days_left <= it.days_left {
+        ("проверка", it.inspect_days_left)
+    } else {
+        ("ответ", it.days_left)
+    }
+}
+
+/// Срок в строке очереди коротко: колонка узкая, а название проблемы важнее. «5 дн.», «завтра», «сегодня», «−3 дн.»
+/// (минус — срок вышел); полными словами и с датами то же сказано в подсказке, см. [`due_tip`].
+fn due_short(days: i32) -> String {
+    match days {
+        d if d < 0 => format!("−{} дн.", d.unsigned_abs()),
+        0 => "сегодня".into(),
+        1 => "завтра".into(),
+        d => format!("{d} дн."),
+    }
+}
+
+/// Подсказка к сроку в строке: даты и оставшиеся дни полными словами, обе даты, если проверка ещё не назначена.
+fn due_tip(it: &QueueItem) -> String {
+    let reply = format!(
+        "ответ заявителю до {} ({})",
+        format::date_words(it.reply_due),
+        format::days_left_short(i64::from(it.days_left))
+    );
+    match it.knm_date {
+        None => format!(
+            "проверку организовать до {} ({}), {reply}",
+            format::date_words(it.inspect_due),
+            format::days_left_short(i64::from(it.inspect_days_left))
+        ),
+        Some(_) => format!("проверка назначена, {reply}"),
+    }
+}
+
 /// Ключ строки: пока видимое не изменилось, строка остаётся на месте и не теряет фокус.
 fn row_key((it, owner): &Row) -> String {
+    let (label, days) = nearest_due(it);
     format!(
-        "{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}",
         it.id,
         it.severity.get(),
-        it.days_left,
+        label,
+        days,
         it.problem.label,
         it.address.as_deref().unwrap_or(""),
         it.brief.text,
@@ -434,6 +474,8 @@ pub fn QueuePanel(#[prop(into)] selected: Signal<Option<i64>>, #[prop(into)] on_
                     // строка «почему» короче причины из карточки и обрезается по ширине колонки: целиком её показывает подсказка
                     let why_full = it.brief.text.clone();
                     let why = format::brief_short(&it.brief.text);
+                    let (due_label, due_days) = nearest_due(&it);
+                    let due_tip = due_tip(&it);
                     let why = match it.brief.kind {
                         BriefKind::State => view! { <span class="qrow__state"><Icon name="send" class="icon--s"/>{why}</span> }.into_any(),
                         _ => why.into_any(),
@@ -452,7 +494,9 @@ pub fn QueuePanel(#[prop(into)] selected: Signal<Option<i64>>, #[prop(into)] on_
                                     }
                                 }>
                                 <div class="qrow__title"><SeverityDot severity=it.severity.get() label=it.severity_label/><span>{it.problem.label}</span></div>
-                                <div class=if it.days_left <= 2 { "qrow__due qrow__due--hot" } else { "qrow__due" }>{format::days_left_short(i64::from(it.days_left))}</div>
+                                <div class=if due_days <= 2 { "qrow__due qrow__due--hot" } else { "qrow__due" } title=due_tip>
+                                    {format!("{due_label} · {}", due_short(due_days))}
+                                </div>
                                 <div class="qrow__addr">{address}</div>
                                 <div class="qrow__why" title=why_full>{why}</div>
                             </a>
@@ -511,5 +555,64 @@ pub fn QueuePanel(#[prop(into)] selected: Signal<Option<i64>>, #[prop(into)] on_
                 }}
             </ul>
         </aside>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn item(days_left: i32, inspect_days_left: i32, knm_date: Option<&str>) -> QueueItem {
+        serde_json::from_value(json!({
+            "id": 1, "received": "2026-11-02", "source": "ПОС", "address": null, "house_id": null, "territory": null, "topic": null,
+            "text": "", "problem": {"code": "cleaning", "label": "Уборка"}, "score": 20, "severity": 1, "severity_label": "содержание дома",
+            "days_left": days_left, "reply_due": "2026-12-02", "inspect_due": "2026-11-22", "inspect_days_left": inspect_days_left,
+            "reasons": [], "uk_status": "нет запроса", "citizen_status": "нет ответа", "uk_due": null, "knm_date": knm_date,
+            "assignee": 1, "uk": null, "brief": {"kind": "reason", "text": ""}
+        }))
+        .expect("строка очереди")
+    }
+
+    /// Пока проверка не назначена, ближайший срок — срок проверки: он всегда раньше срока ответа.
+    #[test]
+    fn nearest_due_is_the_inspection_until_it_is_planned() {
+        assert_eq!(nearest_due(&item(12, 7, None)), ("проверка", 7));
+        assert_eq!(nearest_due(&item(3, -2, None)), ("проверка", -2));
+        // проверка назначена — остаётся ответ заявителю
+        assert_eq!(nearest_due(&item(12, 7, Some("2026-11-25"))), ("ответ", 12));
+        // сроки равны — подпись «проверка»: её нужно организовать, ответ без неё не написать
+        assert_eq!(nearest_due(&item(5, 5, None)), ("проверка", 5));
+        // если ответ ближе (в конфиге запас до срока ответа меньше срока проверки) — подпись «ответ»
+        assert_eq!(nearest_due(&item(2, 4, None)), ("ответ", 2));
+    }
+
+    #[test]
+    fn tip_names_both_dates_until_the_inspection_is_planned() {
+        assert_eq!(
+            due_tip(&item(12, 7, None)),
+            "проверку организовать до 22 ноября (7 дней), ответ заявителю до 2 декабря (12 дней)"
+        );
+        assert_eq!(
+            due_tip(&item(12, -3, Some("2026-11-25"))),
+            "проверка назначена, ответ заявителю до 2 декабря (12 дней)"
+        );
+        assert_eq!(
+            due_tip(&item(4, -21, None)),
+            "проверку организовать до 22 ноября (просрочено 21 день), ответ заявителю до 2 декабря (4 дня)"
+        );
+    }
+
+    /// В узкой колонке срок короткий, чтобы не вытеснять название проблемы.
+    #[test]
+    fn short_due_fits_the_narrow_column() {
+        assert_eq!(due_short(27), "27 дн.");
+        assert_eq!(due_short(2), "2 дн.");
+        assert_eq!(due_short(1), "завтра");
+        assert_eq!(due_short(0), "сегодня");
+        assert_eq!(due_short(-1), "−1 дн.");
+        assert_eq!(due_short(-142), "−142 дн.");
+        // самая длинная подпись в строке не длиннее прежнего «просрочено 22 дня» с запасом
+        assert!(format!("проверка · {}", due_short(-142)).chars().count() <= 20);
     }
 }

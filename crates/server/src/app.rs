@@ -48,6 +48,23 @@ impl App {
         plus_days(received, i64::from(self.types.cfg().reply_days))
     }
 
+    /// Срок инспектора обращения: к этой дате нужно организовать контрольное мероприятие. Берётся из состояния;
+    /// если там пусто (строка посчитана до появления срока), считается по правилам из конфига.
+    pub fn inspect_due(
+        &self,
+        stored: Option<NaiveDate>,
+        received: NaiveDate,
+        code: Option<&str>,
+        subsubject: Option<&str>,
+    ) -> NaiveDate {
+        stored.unwrap_or_else(|| {
+            let problem = self
+                .types
+                .describe(code.unwrap_or(""), subsubject.unwrap_or(""));
+            self.types.inspect_due(&problem, received)
+        })
+    }
+
     pub fn severity(&self, severity: i32) -> ApiResult<(Severity, String)> {
         let label = self.types.severity_labels().get(&severity);
         match (u8::try_from(severity), label) {
