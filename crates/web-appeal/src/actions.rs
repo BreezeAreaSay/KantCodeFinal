@@ -1,6 +1,7 @@
 //! Окна коротких действий: ответ УК, проверка, приоритет, тип проблемы, передача, закрытие.
 //! Окно одно, поля — по действию. В каждом одна главная кнопка и «Отмена».
-use chrono::{Datelike, Duration, NaiveDate};
+use chrono::{Duration, NaiveDate};
+use inspector_domain::letters::add_workdays;
 use dto::{AppealDetail, CitizenStatus, EventType, NewEventBody, UkStatus};
 use inspector_web_ui::prelude::*;
 use serde_json::{Value, json};
@@ -127,7 +128,7 @@ pub(crate) fn ActionWindow() -> impl IntoView {
                     match api::get::<serde_json::Value>(&url).await {
                         Ok(data) => {
                             let full = |d: NaiveDate| data["days"].as_array().is_some_and(|days| days.iter().any(|v| v["date"].as_str() == Some(&d.to_string()) && v["full"].as_bool() == Some(true)));
-                            if let Some(first) = (1..=731).map(|n| today + Duration::days(n)).find(|d| d.weekday().number_from_monday() <= 5 && !full(*d)) { nearest.set(Some(first)); date.set(first.to_string()); }
+                            if let Some(first) = (0..731).scan(today, |day, _| { *day = add_workdays(*day, 1); Some(*day) }).take_while(|d| *d <= to).find(|d| !full(*d)) { nearest.set(Some(first)); date.set(first.to_string()); }
                             availability.set(Some(data));
                         }
                         Err(e) => availability_error.set(Some(e.message)),
@@ -252,7 +253,7 @@ pub(crate) fn ActionWindow() -> impl IntoView {
                                 let Some(data) = availability.get() else { return Vec::new() };
                                 (1..=731).map(|n| today + Duration::days(n)).map(|d| {
                                     let count = data["days"].as_array().and_then(|days| days.iter().find(|v| v["date"].as_str() == Some(&d.to_string()))).and_then(|v| v["count"].as_i64()).unwrap_or(0);
-                                    view! { <option value=d.to_string() disabled=count >= 3>{format!("{} — выездов: {}{}", d.format("%d.%m.%Y"), count, if count >= 3 { " (занят)" } else { "" })}</option> }
+                                    view! { <option value=d.to_string() disabled={count >= 3}>{format!("{} — выездов: {}{}", d.format("%d.%m.%Y"), count, if count >= 3 { " (занят)" } else { "" })}</option> }
                                 }).collect::<Vec<_>>()
                             }}
                         </select>

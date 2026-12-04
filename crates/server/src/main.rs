@@ -238,8 +238,8 @@ async fn run(args: &[String]) -> Result<(), String> {
             let done = demo::seed(&tx, &app).await?;
             tx.commit().await.map_err(|e| e.to_string())?;
             println!(
-                "демо-действия добавлены: {} записей журнала у {} специалистов, закрыто обращений: {}",
-                done.events, done.inspectors, done.closed
+                "демо-действия добавлены: {} записей журнала у {} специалистов, закрыто обращений: {}, перенесено выездов: {}",
+                done.events, done.inspectors, done.closed, done.moved_visits
             );
             Ok(())
         }

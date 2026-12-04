@@ -2,7 +2,7 @@
 
 use axum::Json;
 use axum::extract::{Path, State};
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use deadpool_postgres::GenericClient;
 use inspector_domain::letters::add_workdays;
 use inspector_dto::{AppealDetail, EventType, InspectorId, NewEventBody};
@@ -39,23 +39,22 @@ pub async fn record_event(
     match kind {
         EventType::UkRequestSent => due = Some(add_workdays(today, app.types.cfg().uk_answer_days)),
         EventType::KnmPlanned => {
+            let row = db::one(db, "select a.assignee, s.knm_date from appeals a left join appeal_state s on s.appeal_id = a.id where a.id = $1 for update of a", &[&appeal_id]).await?;
+            let old: Option<NaiveDate> = row.try_get("knm_date")?;
+            let inspector: Option<InspectorId> = row.try_get("assignee")?;
             if !truthy(payload.get("date")) {
-                return Err(ApiError::bad_request(
-                    "Для контрольного мероприятия нужна дата: payload.date",
-                ));
+                if old.is_some_and(|d| d >= today && d <= today + chrono::Duration::days(1)) { return Err(ApiError::bad_request("Проверка на сегодня или завтра зафиксирована: отменить её нельзя.")); }
+                return Err(ApiError::bad_request("Для контрольного мероприятия нужна дата: payload.date"));
             }
             let date = iso_date(payload.get("date")).ok_or_else(|| {
                 ApiError::bad_request(
                     "Дата контрольного мероприятия не разобрана: нужна ГГГГ-ММ-ДД",
                 )
             })?;
-            let row = db::one(db, "select a.assignee, s.knm_date from appeals a left join appeal_state s on s.appeal_id = a.id where a.id = $1 for update of a", &[&appeal_id]).await?;
-            let old: Option<NaiveDate> = row.try_get("knm_date")?;
-            let inspector: Option<InspectorId> = row.try_get("assignee")?;
             validate_knm(today, old, date)?;
             if old != Some(date) {
                 let inspector = inspector.ok_or_else(|| ApiError::bad_request("Сначала назначьте инспектора обращения"))?;
-                db::one(db, "select pg_advisory_xact_lock(7241, $1)", &[&inspector]).await?;
+                lock_visit_day(db, inspector, date).await?;
                 let count = crate::visits::visit_count(db, inspector, date, Some(appeal_id)).await?;
                 validate_capacity(count)?;
             }
@@ -71,7 +70,7 @@ pub async fn record_event(
             if old_inspector != Some(inspector) {
                 if let Some(date) = date.filter(|date| *date >= today) {
                     if date <= today + chrono::Duration::days(1) { return Err(ApiError::bad_request("Проверка на сегодня или завтра зафиксирована: передать её другому инспектору нельзя.")); }
-                    db::one(db, "select pg_advisory_xact_lock(7241, $1)", &[&inspector]).await?;
+                    lock_visit_day(db, inspector, date).await?;
                     if crate::visits::visit_count(db, inspector, date, Some(appeal_id)).await? >= 3 { return Err(ApiError::bad_request("У выбранного инспектора на день проверки уже три выезда.")); }
                 }
             }
@@ -121,6 +120,12 @@ pub async fn record_event(
         &[&appeal_id, &house_id, &kind.as_str(), payload, &author, &today, &due],
     )
     .await?;
+    Ok(())
+}
+
+/// Общая блокировка для назначения, передачи и демоданных; действует до конца транзакции.
+pub async fn lock_visit_day(db: &impl GenericClient, inspector: InspectorId, date: NaiveDate) -> ApiResult<()> {
+    db::one(db, "select pg_advisory_xact_lock($1, $2)", &[&inspector, &date.num_days_from_ce()]).await?;
     Ok(())
 }
 
