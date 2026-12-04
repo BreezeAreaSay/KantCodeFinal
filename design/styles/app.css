@@ -385,4 +385,143 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, 0.5); }
 .menu--scroll { max-height: 60vh; overflow-y: auto; }
 .crumbs a:hover { color: var(--text); }
 .rail .menu { min-width: 180px; }
+
+/* Навигация приложения. Макеты в design/ используют компактную панель. */
+.app--workspace {
+  --rail: 224px;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+}
+.app--workspace .rail {
+  align-items: stretch;
+  padding: 18px 12px 12px;
+  gap: 16px;
+  height: 100dvh;
+  background: var(--surface);
+}
+.rail__brand { display: flex; align-items: center; gap: 10px; padding: 2px 6px; font-size: 13px; }
+.rail__brand .rail__logo { flex: none; margin: 0; }
+.rail__nav { display: grid; gap: 16px; overflow-y: auto; }
+.rail__group { display: grid; gap: 2px; }
+.rail__label { padding: 0 10px 4px; color: var(--text-3); font-size: 12px; }
+.app--workspace .rail__item {
+  display: flex;
+  gap: 10px;
+  width: auto;
+  height: auto;
+  min-height: 40px;
+  padding: 6px 10px;
+  color: var(--text-2);
+}
+.app--workspace .rail__item[aria-current="page"] { color: var(--text); background: var(--accent-soft); font-weight: 600; }
+.app--workspace .rail__item[aria-current="page"]::before { left: 0; }
+.app--workspace .rail__count { position: static; margin-left: auto; padding-inline: 5px; }
+.rail__profile { border-top: 1px solid var(--border); padding-top: 8px; }
+.app--workspace .rail__me {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  padding: 4px 6px;
+  background: transparent;
+  border-radius: 8px;
+  text-align: left;
+}
+.app--workspace .rail__me:hover { background: var(--surface-2); }
+.rail__avatar { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--surface-3); }
+.rail__me > .icon { margin-left: auto; }
+.rail-toggle, .rail-close, .rail-backdrop { display: none; }
+.topbar__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--accent);
+  font-size: 13px;
+}
+.topbar__back:hover { background: var(--surface-2); }
+.topbar__back--compact { display: none; }
+.app--workspace .crumbs { min-width: 0; }
+.app--workspace .crumbs > b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.app--workspace .topbar .spacer { min-width: 0; }
+.detail__visit { margin-top: 12px; }
+
+@media (max-width: 1320px) {
+  .app--workspace { --rail: 206px; }
+  .app--workspace .work { grid-template-columns: clamp(256px, 26vw, 340px) minmax(0, 1fr); }
+  .app--workspace .detail__in { grid-template-columns: minmax(0, 1fr); }
+  .app--workspace .topbar { padding-inline: 16px; }
+  .app--workspace .searchbtn { min-width: 0; }
+}
+
+@media (min-width: 901px) and (hover: hover) {
+  .app--workspace { --rail: 56px; }
+  .app--workspace .rail {
+    width: var(--rail);
+    padding: 10px 8px 12px;
+    gap: 10px;
+    background: var(--bg);
+    transition: width 150ms ease-out;
+  }
+  .app--workspace .rail:is(:hover, :has(:focus-visible)) {
+    width: 244px;
+    background: var(--surface);
+    box-shadow: var(--shadow-pop);
+  }
+  .app--workspace .rail__brand { padding: 0 4px; overflow: hidden; white-space: nowrap; }
+  .app--workspace .rail__nav { grid-template-columns: minmax(0, 1fr); gap: 5px; overflow-x: hidden; }
+  .app--workspace .rail__group { gap: 4px; min-width: 0; }
+  .app--workspace .rail__label { padding-bottom: 0; }
+  .app--workspace .rail__item, .app--workspace .rail__me { overflow: hidden; white-space: nowrap; }
+  .app--workspace .rail__me { padding-inline: 4px; }
+  .app--workspace .rail:not(:is(:hover, :has(:focus-visible))) :is(
+    .rail__brand b, .rail__label, .rail__item > span:not(.rail__count), .rail__me > :not(.rail__avatar)
+  ) { opacity: 0; }
+  .app--workspace .rail:not(:is(:hover, :has(:focus-visible))) .rail__count {
+    position: absolute;
+    padding-inline: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app--workspace .rail { transition: none; }
+}
+
+/* Раскладка узкого экрана (нижняя полоса вкладок, очередь и карточка по очереди) — в responsive.css.
+   Здесь только кнопка «назад» в верхней строке: она есть на экранах, открытых по ссылке с возвратом. */
+@media (max-width: 900px) {
+  .topbar__back { min-height: 44px; padding: 6px; }
+  .topbar__back--compact { display: inline-flex; }
+  .topbar__back ~ .crumbs { display: none; }
+}
+
+@media (max-width: 540px) {
+  .app--workspace .hello { flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+  .app--workspace .hello > .spacer { display: none; }
+  .app--workspace .hello > .btn { flex: 1 1 auto; min-height: 44px; justify-content: center; padding-inline: 8px; }
+  .app--workspace .plan__foot { flex-wrap: wrap; padding-inline: 12px; }
+  .app--workspace .plan__foot-label { width: 100%; }
+  .app--workspace .wk { flex: 1; min-width: 28px; height: 44px; }
+  .app--workspace .plan__foot .plan__more { width: 100%; text-align: right; }
+  .app--workspace .mapcard__head { flex-direction: column; }
+  .app--workspace .mapcard__legend { margin-left: 0; flex-wrap: wrap; }
+  .app--workspace .mapcard__chip { min-height: 36px; }
+  .app--workspace .next__actions { display: grid; width: 100%; gap: 8px; margin: 0; }
+  .app--workspace .next__actions .btn { justify-content: center; width: 100%; min-height: 44px; }
+  .app--workspace .step { padding-right: 4px; }
+  .app--workspace .step b { font-size: 12px; overflow-wrap: anywhere; }
+  .app--workspace .modal__foot { flex-wrap: wrap; }
+  .app--workspace .drow, .app--workspace .group__items .drow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 8px;
+    height: auto;
+    min-height: 56px;
+    padding: 8px 12px;
+  }
+  .app--workspace .drow .kind, .app--workspace .drow .drow__main { grid-column: 1; }
+  .app--workspace .drow .chip { grid-column: 2; grid-row: 1; }
+  .app--workspace .drow .drow__chev, .app--workspace .drow .group__chev, .app--workspace .drow > span:empty { display: none; }
+  .app--workspace .offer { flex-wrap: wrap; }
+}
 .chart__note { margin-top: 8px; color: var(--text-3); font-size: 12.5px; }

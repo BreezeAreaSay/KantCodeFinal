@@ -5,6 +5,7 @@ mod map;
 use chrono::{Datelike, NaiveDate};
 use dto::{GeocodeQuery, InspectorId, Place, VisitPoint, VisitsQuery, VisitsResponse};
 use inspector_web_ui::prelude::*;
+use leptos_router::{NavigateOptions, hooks::query_signal_with_options};
 use map::{RouteMap, Scene, Stop};
 use serde::{Deserialize, Serialize};
 
@@ -93,6 +94,8 @@ fn route_url(scene: &Scene) -> Option<String> {
 /// ниже — вид выезда и суть. `inspector` — чей это выезд: открывает нижнюю строку, когда показаны выезды всего отдела.
 #[component]
 fn VisitRow(n: usize, point: VisitPoint, #[prop(optional_no_strip)] inspector: Option<String>) -> impl IntoView {
+    let here = routes::here();
+    let house = routes::house(point.house_id);
     let on_map = located(&point);
     let address = address(&point);
     let reason = point.priority_reason.clone().unwrap_or_default();
@@ -105,7 +108,7 @@ fn VisitRow(n: usize, point: VisitPoint, #[prop(optional_no_strip)] inspector: O
         <li class="visit">
             <span class=if on_map { "num-badge" } else { "num-badge num-badge--off" }>{n}</span>
             <div class="visit__title">
-                <A href=routes::house(point.house_id) attr:class="visit__addr">{address}</A>
+                <A href=move || routes::with_back(&house, &here.get()) attr:class="visit__addr">{address}</A>
                 {tier}
                 {(!on_map).then(|| view! {
                     <span class="chip chip--outline" title="Координаты дома не найдены, на карте его нет">"нет координат"</span>
@@ -113,7 +116,7 @@ fn VisitRow(n: usize, point: VisitPoint, #[prop(optional_no_strip)] inspector: O
             </div>
             <div class="visit__ref">
                 {point.prescription_id.map(|id| view! { <span title="Номер предписания">{id}</span><DemoTag/> })}
-                {point.appeal_id.map(|id| view! { <A href=routes::appeal(id)>{format!("обращение №\u{a0}{id}")}</A> })}
+                {point.appeal_id.map(|id| view! { <A href=move || routes::with_back(&routes::appeal(id), &here.get())>{format!("обращение №\u{a0}{id}")}</A> })}
             </div>
             <div class="visit__meta">
                 {inspector.map(|name| view! { <span class="visit__who">{name}</span> })}
@@ -282,8 +285,10 @@ pub fn VisitsPage() -> impl IntoView {
     let app = use_app();
     set_crumbs(|| vec![Crumb::here("Выезды")]);
     // Выбранный день. Пусто — «сегодня» прототипа: его знает сервер, часы компьютера не нужны.
-    let day = RwSignal::new(None::<NaiveDate>);
-    let all = RwSignal::new(false);
+    let stay = || NavigateOptions { replace: true, scroll: false, ..Default::default() };
+    let (day, set_day) = query_signal_with_options::<NaiveDate>("day", stay());
+    let (scope, set_scope) = query_signal_with_options::<String>("scope", stay());
+    let all = Memo::new(move |_| scope.get().as_deref() == Some("all"));
     let start = RwSignal::new(load_start());
     let round_trip = RwSignal::new(load_round_trip());
     let visits = use_query(
@@ -345,7 +350,7 @@ pub fn VisitsPage() -> impl IntoView {
                 </div>
                 <span class="spacer"></span>
                 <Show when=move || day.get().is_some()>
-                    <button class="btn btn--ghost" on:click=move |_| day.set(None)>"Сегодня"</button>
+                    <button class="btn btn--ghost" on:click=move |_| set_day.set(None)>"Сегодня"</button>
                 </Show>
                 <input
                     class="input visits__date"
@@ -356,13 +361,13 @@ pub fn VisitsPage() -> impl IntoView {
                         // Недописанную дату пропускаем: пока человек печатает год, поле отдаёт «0002-11-17».
                         let picked = event_target_value(&e).parse::<NaiveDate>().ok().filter(|d| (2000..2100).contains(&d.year()));
                         if let Some(d) = picked {
-                            day.set(Some(d).filter(|d| app.today() != Some(*d)));
+                            set_day.set(Some(d).filter(|d| app.today() != Some(*d)));
                         }
                     }
                 />
                 <div class="segmented" role="group" aria-label="Чьи выезды">
-                    <button aria-pressed=move || (!all.get()).to_string() on:click=move |_| all.set(false)>"Мои"</button>
-                    <button aria-pressed=move || all.get().to_string() on:click=move |_| all.set(true)>"Все"</button>
+                    <button aria-pressed=move || (!all.get()).to_string() on:click=move |_| set_scope.set(None)>"Мои"</button>
+                    <button aria-pressed=move || all.get().to_string() on:click=move |_| set_scope.set(Some("all".into()))>"Все"</button>
                 </div>
             </div>
 

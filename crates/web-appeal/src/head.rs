@@ -22,15 +22,18 @@ pub(crate) fn Head(appeal: Appeal) -> impl IntoView {
     // после итогового ответа срок уже ни о чём не говорит
     let due = a.state.as_ref().filter(|s| a.is_open && s.citizen_status != CitizenStatus::Final).map(|s| (s.reply_due, i64::from(s.days_left)));
     let address = a.address.as_deref().map(format::address_short).filter(|s| !s.is_empty());
+    let here = routes::here();
     let place = match (&a.house, address) {
         (Some(h), address) => {
             let text = address.unwrap_or_else(|| format::address_short(&h.address));
-            view! { <A href=routes::house(h.id)>{text}</A> }.into_any()
+            let id = h.id;
+            view! { <A href=move || routes::with_back(&routes::house(id), &here.get())>{text}</A> }.into_any()
         }
         (None, Some(address)) => view! { <span>{address}</span> }.into_any(),
         (None, None) => view! { <span>"адрес не указан"</span> }.into_any(),
     };
     let (assignee, is_open) = (a.assignee, a.is_open);
+    let inspection = a.state.as_ref().and_then(|state| state.knm_date);
     let foreign = move || is_open && assignee != Some(app.inspector.get());
     view! {
         <header class="detail__head">
@@ -58,12 +61,23 @@ pub(crate) fn Head(appeal: Appeal) -> impl IntoView {
                     <span class="chip chip--outline"><Icon name="user-round" class="icon--s"/>{led_by(app, assignee)}</span>
                 })}
             </div>
+            {inspection.map(|date| view! {
+                <A href=move || {
+                    let mut href = routes::visit_day(date);
+                    if assignee != Some(app.inspector.get()) {
+                        href.push_str("&scope=all");
+                    }
+                    routes::with_back(&href, &here.get())
+                } attr:class="detail__visit linkmore">
+                    <Icon name="route"/>{format!("Открыть выезды на {}", format::date_words(date))}
+                </A>
+            })}
         </header>
     }
 }
 
 /// Главная кнопка по коду шага: значок, надпись и что она открывает.
-fn main_action(code: NextStepCode) -> (&'static str, &'static str, Target) {
+pub(crate) fn main_action(code: NextStepCode) -> (&'static str, &'static str, Target) {
     match code {
         NextStepCode::UkRequest => ("mail", "Открыть письмо", Target::Letter(LetterRequest::uk_request())),
         NextStepCode::UkAnswered => ("check", "Отметить ответ", Target::Action(ActionKind::UkAnswered)),

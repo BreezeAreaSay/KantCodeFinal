@@ -10,7 +10,7 @@ use inspector_web_ui::prelude::*;
 use inspector_web_ui::shell::Shell;
 use leptos_router::NavigateOptions;
 use leptos_router::components::{Route, Router, Routes};
-use leptos_router::hooks::{use_navigate, use_params_map};
+use leptos_router::hooks::{use_navigate, use_params_map, use_query_map};
 use leptos_router::path;
 
 /// Временная заглушка экрана: пока экран не подключён, показывает его название.
@@ -36,10 +36,15 @@ fn narrow_screen() -> bool {
 fn AppealsPage() -> impl IntoView {
     let params = use_params_map();
     let selected = Memo::new(move |_| params.read().get("id").and_then(|v| v.parse::<i64>().ok()));
+    let query = use_query_map();
     let navigate = use_navigate();
-    let on_select = move |(id, replace): (i64, bool)| navigate(&routes::appeal(id), NavigateOptions { replace, scroll: false, ..Default::default() });
+    let filters = move || query.with(routes::queue_query);
+    let on_select = move |(id, replace): (i64, bool)| {
+        let query = query.with_untracked(routes::queue_query);
+        navigate(&format!("{}{query}", routes::appeal(id)), NavigateOptions { replace, scroll: false, ..Default::default() });
+    };
     set_crumbs(move || match selected.get() {
-        Some(id) => vec![Crumb::link("Обращения", routes::APPEALS), Crumb::here(format!("№ {id}"))],
+        Some(id) => vec![Crumb::link("Обращения", format!("{}{}", routes::APPEALS, filters())), Crumb::here(format!("№ {id}"))],
         None => vec![Crumb::here("Обращения")],
     });
     // на узком экране очередь и карточка показываются по очереди: открыта карточка — очередь скрыта, и наоборот
@@ -51,7 +56,7 @@ fn AppealsPage() -> impl IntoView {
     view! {
         <div class="work" class:has-selection=move || selected.get().is_some()>
             <QueuePanel selected=selected on_select=on_select/>
-            <A href=routes::APPEALS attr:class="work__back"><Icon name="chevron-right"/>"К очереди"</A>
+            <A href=move || format!("{}{}", routes::APPEALS, filters()) attr:class="work__back"><Icon name="chevron-right"/>"К очереди"</A>
             <AppealPanel id=selected/>
         </div>
     }

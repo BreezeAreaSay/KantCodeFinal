@@ -18,9 +18,10 @@ mod model;
 mod side;
 mod steps;
 
-use dto::AppealDetail;
+use dto::{AppealDetail, NextStepCode};
 use inspector_web_ui::prelude::*;
 use leptos::html;
+use leptos_router::{NavigateOptions, hooks::query_signal_with_options};
 
 use crate::model::{Appeal, Card};
 
@@ -76,6 +77,21 @@ pub fn AppealPanel(#[prop(into)] id: Signal<Option<i64>>) -> impl IntoView {
             }
         }
         now
+    });
+    let (action, clear_action) = query_signal_with_options::<NextStepCode>(
+        "action",
+        NavigateOptions { replace: true, scroll: false, ..Default::default() },
+    );
+    Effect::new(move |_| {
+        let (Some(action), Some(appeal)) = (action.get(), card.appeal.get()) else { return };
+        if id.get() != Some(appeal.id) {
+            return;
+        }
+        // Ссылка из плана могла устареть, пока обращение обрабатывал другой инспектор.
+        if model::can_act(&appeal) && appeal.next_step.as_ref().is_some_and(|step| step.code == action) {
+            card.open(head::main_action(action).2);
+        }
+        clear_action.set(None);
     });
     // Окно закрылось — фокус возвращается туда, откуда его открыли.
     Effect::new(move |was_open: Option<bool>| {

@@ -65,6 +65,7 @@ fn FoundCard(found: Found, stale: bool) -> impl IntoView {
         (false, true) => (format!("По запросу «{query}»"), format!("первые {LIMIT} — уточните запрос, чтобы увидеть остальные")),
         (false, false) => (format!("По запросу «{query}»"), format::count(items.len() as i64, COMPANIES)),
     };
+    let here = routes::here();
     view! {
         <section class="card" class:is-stale=stale>
             <div class="card__head"><h2 class="card__title">{title}</h2><span class="card__note">{note}</span></div>
@@ -72,10 +73,12 @@ fn FoundCard(found: Found, stale: bool) -> impl IntoView {
                 <table class="table reg-table--go">
                     <thead><tr><th>"Название"</th><th>"Территория"</th><th class="r">"Домов"</th><th>"Рейтинг"</th><th>"Почта"</th></tr></thead>
                     <tbody>
-                        {items.into_iter().map(|c| view! {
+                        {items.into_iter().map(|c| {
+                            let href = routes::company(&c.inn);
+                            view! {
                             <tr>
                                 <td>
-                                    <A href=routes::company(&c.inn) attr:class="reg-go">{format::company_short(&c.name)}</A>
+                                    <A href=move || routes::with_back(&href, &here.get()) attr:class="reg-go">{format::company_short(&c.name)}</A>
                                     <div class="reg-sub">"ИНН "{c.inn}</div>
                                 </td>
                                 <td class="secondary">{filled(&c.territory).map(IntoAny::into_any).unwrap_or_else(dash)}</td>
@@ -86,6 +89,7 @@ fn FoundCard(found: Found, stale: bool) -> impl IntoView {
                                     None => view! { <span class="muted">"не указана"</span> }.into_any(),
                                 }}</td>
                             </tr>
+                            }
                         }).collect_view()}
                     </tbody>
                 </table>
