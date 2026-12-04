@@ -103,3 +103,21 @@ button.drow { width: 100%; border: 0; background: none; font: inherit; text-alig
 .group__items .drow + .drow { border-top: 1px solid var(--border); }
 .due-more { margin-top: 16px; color: var(--text-3); font-size: 12.5px; text-align: center; }
 @media (max-width: 900px) { .dl { grid-template-columns: 1fr; } .dl__side { position: static; } }
+
+/* Календарь: цвета видов взяты из токенов графиков и состояний. */
+.calendar-nav { display:flex; align-items:center; gap:6px; margin-bottom:12px; }
+.calendar-nav b { flex:1; text-align:center; }
+.calendar-nav button { border:1px solid var(--border); border-radius:var(--radius-s); background:var(--surface-2); color:var(--text); cursor:pointer; padding:5px; }
+.calendar-cell { height:96px; padding:4px 2px; justify-content:flex-start; gap:4px; }
+.calendar-marks { display:flex; flex-wrap:wrap; gap:1px; align-content:start; }
+.calendar-mark { color:var(--bg); font-size:9px; font-weight:700; line-height:11px; min-width:12px; text-align:center; border-radius:3px; }
+.calendar-mark--reply { background:var(--series-1); }
+.calendar-mark--uk { background:var(--good); }
+.calendar-mark--knm { background:var(--warning); }
+.calendar-mark--prescription { background:var(--serious); }
+.calendar-mark--check { background:var(--critical); }
+.calendar-mark--other { background:var(--series-muted); }
+.calendar-swatch { display:inline-block; flex:none; width:10px; height:10px; border-radius:50%; }
+.calendar-legend { margin-top:10px; }
+.calendar-legend button[aria-pressed="false"] { opacity:.5; text-decoration:line-through; }
+.calendar-late { margin:8px 0 0; color:var(--critical); font-size:12px; }

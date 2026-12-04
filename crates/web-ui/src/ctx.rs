@@ -163,6 +163,7 @@ pub mod routes {
     pub const HOME: &str = "/";
     pub const APPEALS: &str = "/appeals";
     pub const DEADLINES: &str = "/deadlines";
+    pub const CALENDAR: &str = "/calendar";
     pub const VISITS: &str = "/visits";
     pub const HOUSES: &str = "/houses";
     pub const COMPANIES: &str = "/companies";
@@ -200,7 +201,7 @@ pub mod routes {
         let label = match path {
             HOME => "К плану дня".into(),
             APPEALS => "К очереди".into(),
-            DEADLINES => "К срокам".into(),
+            DEADLINES | CALENDAR => "К календарю".into(),
             VISITS => "К выездам".into(),
             HOUSES => "К списку домов".into(),
             COMPANIES => "К списку УК".into(),

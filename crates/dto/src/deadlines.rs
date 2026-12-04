@@ -5,20 +5,70 @@ use serde::{Deserialize, Serialize};
 
 use crate::common::{AppealId, HouseId, InspectorId};
 
-wire_enum! {
-    label;
-    /// Вид срока.
-    pub enum DeadlineKind {
-        /// Срок ответа заявителю по обращению.
-        CitizenReply = "ответ заявителю",
-        /// Срок ответа управляющей компании на запрос.
-        UkAnswer = "ответ УК",
-        /// Назначенное по обращению контрольное мероприятие.
-        Knm = "контрольное мероприятие",
-        /// Срок исполнения предписания.
-        PrescriptionDeadline = "срок предписания",
-        /// Проверка исполнения предписания.
-        PrescriptionCheck = "проверка предписания",
+/// Вид срока. Неизвестные значения сохраняют совместимость со старым интерфейсом.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum DeadlineKind {
+    /// Ответ заявителю.
+    #[serde(rename = "ответ заявителю")]
+    CitizenReply,
+    /// Ответ УК.
+    #[serde(rename = "ответ УК")]
+    UkAnswer,
+    /// Контрольное мероприятие.
+    #[serde(rename = "контрольное мероприятие")]
+    Knm,
+    /// Срок предписания.
+    #[serde(rename = "срок предписания")]
+    PrescriptionDeadline,
+    /// Проверка предписания.
+    #[serde(rename = "проверка предписания")]
+    PrescriptionCheck,
+    /// Неизвестный вид.
+    #[serde(other)]
+    Unknown,
+}
+impl DeadlineKind {
+    /// Известные виды в порядке отображения.
+    pub const ALL: &'static [Self] = &[
+        Self::CitizenReply,
+        Self::UkAnswer,
+        Self::Knm,
+        Self::PrescriptionDeadline,
+        Self::PrescriptionCheck,
+    ];
+    /// Строковое значение вида.
+    pub fn as_str(self) -> &'static str {
+        self.label()
+    }
+    /// Подпись вида срока.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::CitizenReply => "ответ заявителю",
+            Self::UkAnswer => "ответ УК",
+            Self::Knm => "контрольное мероприятие",
+            Self::PrescriptionDeadline => "срок предписания",
+            Self::PrescriptionCheck => "проверка предписания",
+            Self::Unknown => "другой срок",
+        }
+    }
+}
+
+impl std::fmt::Display for DeadlineKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+impl std::str::FromStr for DeadlineKind {
+    type Err = crate::common::UnknownValue;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|kind| kind.as_str() == s)
+            .ok_or_else(|| crate::common::UnknownValue {
+                what: "DeadlineKind",
+                value: s.to_owned(),
+            })
     }
 }
 
@@ -75,10 +125,17 @@ pub struct DeadlinesQuery {
     /// На сколько дней вперёд: по умолчанию 14.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub days: Option<i32>,
+    /// Начало включительного диапазона.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<NaiveDate>,
+    /// Конец включительного диапазона.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<NaiveDate>,
     /// Только сроки этого специалиста.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignee: Option<InspectorId>,
     /// Сколько сроков вернуть: по умолчанию 1000, не больше 5000.
+    /// Если заданы обе границы и limit не указан, возвращается весь диапазон.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
 }

@@ -100,6 +100,7 @@ fn Workspace(account: Account) -> impl IntoView {
                 <Route path=path!("/login") view=|| view! { <Redirect path=routes::HOME/> }/>
                 <Route path=path!("/appeals/:id?") view=AppealsPage/>
                 <Route path=path!("/deadlines") view=DeadlinesPage/>
+                <Route path=path!("/calendar") view=DeadlinesPage/>
                 <Route path=path!("/visits") view=VisitsPage/>
                 <Route path=path!("/houses") view=HousesPage/>
                 <Route path=path!("/houses/:id") view=HousePage/>
