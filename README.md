@@ -287,6 +287,7 @@ deploy/install.sh --domain hackathon.iampiligrim.space
 Для локального стенда с тестовыми данными установите `AUTH_DEMO=1` и `AUTH_LOCAL_HTTP=1`. На странице входа появятся
 `demo.inspector1` и остальные инспекторы из справочника, `demo.manager`. Пароль показан рядом с аккаунтами.
 
+`deploy/install.sh` сам включает тестовые аккаунты (`AUTH_DEMO=1`), если в `.env` этой строки ещё нет, а `AUTH_LOCAL_HTTP` ставит по тому, указан ли домен.
 Для рабочего стенда оставьте HTTPS, `AUTH_DEMO=0` и `AUTH_LOCAL_HTTP=0`. Новую учётную запись создаёт оператор командой
 `inspector auth-user LOGIN ROLE "Имя на экране" ID_ИНСПЕКТОРА_ИЛИ_- ЕСИА_SUB_ИЛИ_-`. Пароль передаётся через
 переменную окружения `AUTH_NEW_PASSWORD`. Допустимые роли — `inspector` и `manager`. Для инспектора укажите существующий ID.
