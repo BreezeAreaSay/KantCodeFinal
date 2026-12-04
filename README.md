@@ -41,47 +41,70 @@ scripts/          обновление справочников из новой 
 
 ## Развернуть на сервере
 
-Сервер с Ubuntu 22.04/24.04 или Debian 12, доступ через sudo, интернет (для пакетов и сборки).
+Нужен сервер с Ubuntu 22.04–26.04 или Debian 12, вход под root или через sudo, интернет, не меньше 3 ГБ памяти и 3 ГБ свободного места на диске. Ниже — все команды по порядку.
 
-**Доступ к репозиторию.** По логину и паролю GitHub больше не пускает. Для сервера удобнее всего ключ развёртывания: он даёт только чтение и только этого репозитория и не привязан к чьему-то личному аккаунту.
+### 1. Ключ для доступа к репозиторию
 
-```
-sudo ssh-keygen -t ed25519 -N "" -C "inspector-server" -f /root/.ssh/kantcode
-sudo cat /root/.ssh/kantcode.pub
-```
-
-Выведенную строку добавляет владелец репозитория: на GitHub в репозитории Settings → Deploy keys → Add deploy key, галочку «Allow write access» не ставить. Затем:
+GitHub больше не пускает по логину и паролю. Серверу нужен ключ развёртывания: он даёт только чтение и только этого репозитория. На сервере:
 
 ```
-sudo GIT_SSH_COMMAND="ssh -i /root/.ssh/kantcode -o StrictHostKeyChecking=accept-new" \
-     git clone git@github.com:BreezeAreaSay/KantCodeFinal.git /opt/inspector
-sudo git -C /opt/inspector config core.sshCommand "ssh -i /root/.ssh/kantcode"
+ssh-keygen -t ed25519 -N "" -C "inspector-server" -f /root/.ssh/kantcode
+cat /root/.ssh/kantcode.pub
 ```
 
-Пока код не влит в `main`, добавьте к `git clone` ключ `--branch task/etot-repozitorii-dlya-hakatona-skoro-bud-137c3935`.
+Выведенную строку владелец репозитория добавляет на GitHub: репозиторий → Settings → Deploy keys → Add deploy key, галочку «Allow write access» не ставить.
 
-Другой способ — токен: GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token; Repository access — только KantCodeFinal, Permissions → Contents — Read-only. Клонировать по `https://github.com/BreezeAreaSay/KantCodeFinal.git`, на запрос пароля ввести токен. Токен не пересылайте в чат и не кладите в git.
-
-**Установка.** Три шага:
+### 2. Скачать проект
 
 ```
-cd /opt/inspector
-# 1. выгрузку организаторов положить в /opt/inspector/data/raw/ (appeals.parquet, «Жилищный надзор 2026.xlsx»)
-# 2. ключи Яндекса, если есть: sudo cp .env.example .env и вписать YANDEX_MAPS_JS_KEY, YANDEX_GEOCODER_KEY
-sudo deploy/install.sh --domain hackathon.iampiligrim.space     # 3. без --domain сайт будет на http://адрес-сервера:8000
+GIT_SSH_COMMAND="ssh -i /root/.ssh/kantcode -o StrictHostKeyChecking=accept-new" \
+  git clone git@github.com:BreezeAreaSay/KantCodeFinal.git /opt/inspector
+git -C /opt/inspector config core.sshCommand "ssh -i /root/.ssh/kantcode"
+cd /opt/inspector && mkdir -p data/raw
 ```
 
-Скрипт сам ставит PostgreSQL, компилятор, Rust и trunk, заводит пользователя `inspector` и базу с паролем (пароль пишет в `.env`), собирает проект (первый раз 5–10 минут), загружает данные (около 15 секунд), ставит службу `inspector` и с `--domain` — nginx. В конце печатает адрес сайта. HTTPS: `sudo certbot --nginx -d домен` — команду скрипт подскажет.
+### 3. Выгрузка организаторов
 
-- **Обновить код:** `cd /opt/inspector && sudo git -c safe.directory=/opt/inspector pull && sudo deploy/install.sh` (с тем же `--domain`). Данные не трогаются.
-- **Вернуть данные к исходным** (после показа или проверок): `sudo deploy/install.sh --reload`. Это стирает всё, что сделано в интерфейсе: действия, новые обращения, передачи.
-- **Журнал сервера:** `journalctl -u inspector -f`.
-- Ключ карты Яндекса работает только на домене, который вписан в кабинете разработчика в «Ограничение по HTTP Referer» (сейчас там `hackathon.iampiligrim.space`). На другом адресе экран «Выезды» сам перейдёт на карту OpenStreetMap. Подробнее — `docs/yandex-karty.md`.
-- Обработчик заданий для локальной модели ставится отдельно, если нужна модель: `deploy/inspector-worker.service`.
+В git её нет (в реестре дел есть ФИО, организаторы просят не распространять записи). Скопируйте два файла со своего компьютера. В PowerShell или терминале, из папки, где они лежат:
 
-Проверено: проект, развёрнутый из одних файлов git, собирается `deploy/build.sh` (3 минуты при прогретом кэше), загружается и проходит обход всех экранов. Сам `install.sh` целиком (с установкой пакетов от root) на чистом сервере не запускался: на машине разработки нет прав администратора.
+```
+scp appeals.parquet "Жилищный надзор 2026.xlsx" root@АДРЕС-СЕРВЕРА:/opt/inspector/data/raw/
+```
 
-Если нужно поставить вручную — шаги те же, что в `deploy/install.sh`, он короткий и прокомментирован.
+### 4. Ключи Яндекса
+
+```
+cp .env.example .env
+nano .env        # вписать YANDEX_MAPS_JS_KEY (ключ JavaScript API) и YANDEX_GEOCODER_KEY (ключ API Геокодера)
+```
+
+Остальное в `.env` установщик заполнит сам. Без ключей всё работает, только карта будет OpenStreetMap. Ключ карты действует лишь на домене, вписанном в кабинете Яндекса в «Ограничение по HTTP Referer» (сейчас там `hackathon.iampiligrim.space`); подробнее — `docs/yandex-karty.md`.
+
+### 5. Домен
+
+У регистратора или в Cloudflare добавьте запись: тип A, имя `hackathon` (для `hackathon.iampiligrim.space`), адрес — IP сервера. В Cloudflare прокси выключить (серое облако, «DNS only»). Проверка: `getent hosts hackathon.iampiligrim.space` на сервере показывает его IP.
+
+### 6. Установка
+
+```
+deploy/install.sh --domain hackathon.iampiligrim.space
+```
+
+Без `--domain` сайт будет на `http://IP-сервера:8000`, без nginx.
+
+Скрипт сам ставит PostgreSQL, компилятор, Rust и trunk, заводит пользователя `inspector` и базу с паролем (пароль пишет в `.env`), собирает проект, загружает данные, ставит службу `inspector` и с `--domain` — nginx на порту 80. Сборка в первый раз — 10–20 минут (на сервере с памятью меньше 6 ГБ она идёт в два потока, чтобы память не кончилась); загрузка данных — около 15 секунд. В конце скрипт печатает адрес сайта.
+
+**HTTPS.** Если порт 443 свободен, скрипт подскажет команду certbot. Если 443 уже занят другой программой (например, Docker с другим проектом), certbot не запускайте: nginx не сможет занять порт и перестанет работать. Тогда сайт работает по http, а HTTPS можно получить через прокси Cloudflare (оранжевое облако) с режимом SSL «Flexible» для этого поддомена.
+
+### Дальше
+
+- **Обновить код:** `cd /opt/inspector && git -c safe.directory=/opt/inspector pull && deploy/install.sh --domain hackathon.iampiligrim.space`. Данные не трогаются.
+- **Вернуть данные к исходным** (после показа или проверок): `deploy/install.sh --domain hackathon.iampiligrim.space --reload`. Стирает всё, что сделано в интерфейсе: действия, новые обращения, передачи.
+- **Журнал сервера:** `journalctl -u inspector -f`. **Перезапуск:** `systemctl restart inspector`.
+- **Обработчик заданий для локальной модели** ставится отдельно, если нужна модель: `deploy/inspector-worker.service`.
+- **Мало места на диске:** после установки можно удалить промежуточные файлы сборки `rm -r /opt/inspector/target` (около 1 ГБ); следующее обновление тогда соберётся заново с нуля.
+
+Проверено: проект из одних файлов git собирается `deploy/build.sh`, загружается и проходит обход всех экранов. Сам `install.sh` целиком (с установкой пакетов от root) на чистом сервере не запускался: на машине разработки нет прав администратора. Если что-то пойдёт не так — шаги те же, что в `deploy/install.sh`, он короткий и прокомментирован.
 
 ## Запуск на своей машине
 
