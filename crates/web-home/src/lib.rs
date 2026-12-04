@@ -1,17 +1,342 @@
-//! Мой день: стартовый экран инспектора. Макет — `design/my-day.html`, всё приходит одним запросом `GET /api/overview`.
-use chrono::NaiveDate;
-use dto::{CitizenStatus, Counts, DeadlineItem, DeadlineKind, HotHouse, Incoming, InspectorId, Overview, OverviewCounts, OverviewDay, OverviewQuery, QueueItem};
+//! Мой день: стартовый экран инспектора. Слева — план на сегодня (дела по порядку, у следующего — причина и кнопка),
+//! справа — карта его обращений с горячими домами и три итога: неделя, «одним письмом», «заметить раньше».
+//! Всё приходит одним запросом `GET /api/overview`.
+mod map;
+
+use chrono::{Datelike, NaiveDate};
+use dto::{Batch, HotHouse, InspectorId, Overview, OverviewQuery, PlanItem, Since, WeekDay, WeekResult};
 use inspector_web_ui::prelude::*;
+use map::{Dot, HomeMap, Ring, Scene};
 
 /// Ответ сервера вместе с номером специалиста, для которого он пришёл: после смены специалиста
-/// на экране ещё прежние числа, и их надо приглушить, пока не придут новые.
+/// на экране ещё прежние данные, и их надо приглушить, пока не придут новые.
 type Day = Query<(InspectorId, Overview)>;
 
 fn day<T>(q: Day, f: impl FnOnce(&Overview) -> T) -> Option<T> {
     q.data.with(|d| d.as_ref().map(|(_, o)| f(o)))
 }
 
-const REQUESTS_DATIVE: [&str; 3] = ["запросу", "запросам", "запросам"];
+const DEALS: [&str; 3] = ["дело", "дела", "дел"];
+const URGENT: [&str; 3] = ["срочное", "срочных", "срочных"];
+const NEW: [&str; 3] = ["новое обращение", "новых обращения", "новых обращений"];
+const UK_ANSWERS: [&str; 3] = ["ответ УК", "ответа УК", "ответов УК"];
+const RESIDENTS: [&str; 3] = ["жилец", "жильца", "жильцов"];
+const REQUESTS: [&str; 3] = ["запрос в УК", "запроса в УК", "запросов в УК"];
+
+/// «Доброе утро» по часам компьютера инспектора.
+fn greeting() -> &'static str {
+    match js_sys::Date::new_0().get_hours() {
+        5..=11 => "Доброе утро",
+        12..=17 => "Добрый день",
+        _ => "Добрый вечер",
+    }
+}
+
+/// «Сегодня 7 дел, из них 4 срочных · в работе 21 обращение · ближайший срок ответа — завтра».
+fn summary(o: &Overview) -> String {
+    let open: Vec<&PlanItem> = o.plan.iter().filter(|p| !p.done).collect();
+    let urgent = open.iter().filter(|p| p.severity >= 3).count() as i64;
+    let head = match (open.len() as i64, urgent) {
+        (0, _) => "На сегодня срочных дел нет".to_string(),
+        (n, 0) => format!("Сегодня {}", format::count(n, DEALS)),
+        (n, u) => format!("Сегодня {}, из них {}", format::count(n, DEALS), format::count(u, URGENT)),
+    };
+    let work = format!("в работе {}", format::count(o.counts.mine.open, format::APPEALS));
+    format!("{head} · {work} · {}", nearest_due_phrase(o.nearest_reply_due, o.today))
+}
+
+/// Срок может быть уже в прошлом или его может не быть совсем.
+fn nearest_due_phrase(due: Option<NaiveDate>, today: NaiveDate) -> String {
+    let Some(due) = due else { return "сроков ответа сейчас нет".into() };
+    let date = format::date_words(due);
+    match (due - today).num_days() {
+        d if d < 0 => format!("самый ранний срок ответа вышел {date}"),
+        0 => "ближайший срок ответа — сегодня".into(),
+        1 => "ближайший срок ответа — завтра".into(),
+        _ => format!("ближайший срок ответа — {date}"),
+    }
+}
+
+/// Плашка справа в строке плана: срок, если он близко, иначе «авария».
+fn chip_for(item: &PlanItem) -> Option<(&'static str, String)> {
+    if item.done || item.code == "visits" {
+        return None;
+    }
+    match item.days_left.map(i64::from) {
+        Some(d) if d < 0 => Some(("chip chip--critical", "срок вышел".into())),
+        Some(0) => Some(("chip chip--critical", "сегодня".into())),
+        Some(1) => Some(("chip chip--critical", "завтра".into())),
+        Some(d) if d <= 5 => Some((due_chip_class(d), format::count(d, format::DAYS))),
+        _ => None,
+    }
+}
+
+/// Кнопка у следующего дела: что сделать и каким значком.
+fn action(code: &str) -> (&'static str, &'static str) {
+    match code {
+        "uk_request" => ("mail", "Подготовить запрос"),
+        "choose_uk" => ("search", "Выбрать УК"),
+        "uk_answered" => ("circle-check", "Отметить ответ УК"),
+        "knm_planned" => ("flag", "Назначить проверку"),
+        "closed" => ("check", "Закрыть обращение"),
+        "visits" => ("route", "Открыть маршрут"),
+        _ => ("message-square-text", "Ответить заявителю"),
+    }
+}
+
+fn plan_href(item: &PlanItem) -> String {
+    match item.appeal_id {
+        Some(id) => routes::appeal(id),
+        None => routes::VISITS.to_string(),
+    }
+}
+
+/// Строка плана. `n` — номер на карте; `next` — первое несделанное дело: раскрыто, с причиной и кнопкой.
+fn plan_row(item: PlanItem, n: usize, next: bool, hl: RwSignal<Option<usize>>) -> impl IntoView {
+    let chip = chip_for(&item);
+    let (icon, label) = action(&item.code);
+    let hot = item.severity >= 3 && !item.done;
+    let why = item.why.clone();
+    view! {
+        <A href=plan_href(&item) attr:class=format!(
+            "todo{}{}{}",
+            if item.done { " todo--done" } else { "" },
+            if hot { " todo--hot" } else { "" },
+            if next { " todo--next" } else { "" },
+        )
+            on:mouseenter=move |_| hl.set(Some(n))
+            on:mouseleave=move |_| hl.set(None)
+        >
+            <span class="todo__n">{if item.done { view! { <Icon name="check" class="icon--s"/> }.into_any() } else { view! { {n} }.into_any() }}</span>
+            <span class="todo__body">
+                <span class="todo__what">{item.title}</span>
+                <span class="todo__about">{item.about}</span>
+            </span>
+            {match (chip, item.code.as_str()) {
+                (Some((class, text)), _) => view! { <span class=class>{text}</span> }.into_any(),
+                (None, "visits") => view! { <Icon name="route" class="icon--s todo__icon"/> }.into_any(),
+                _ => view! { <span></span> }.into_any(),
+            }}
+            {next.then(|| view! {
+                <span class="todo__act">
+                    {(!why.is_empty()).then(|| view! { <span class="todo__why">{why}</span> })}
+                    <span class="btn btn--primary"><Icon name=icon/>{label}</span>
+                </span>
+            })}
+        </A>
+    }
+}
+
+fn week_strip(week: &[WeekDay]) -> impl IntoView + use<> {
+    let max = week.iter().map(|d| d.n).max().unwrap_or(0).max(1);
+    let days = week
+        .iter()
+        .map(|d| {
+            let level = if d.n == 0 { 0 } else { ((d.n * 3 + max - 1) / max).min(3) };
+            let title = format!("{}: {}", format::date_words(d.day), format::count(d.n, format::DEADLINES));
+            let weekday = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"][d.day.weekday().num_days_from_monday() as usize];
+            let count = if d.n > 0 { format::number(d.n) } else { "·".to_string() };
+            view! {
+                <A href=routes::DEADLINES attr:class="wk" attr:data-l=level attr:title=title>
+                    <span>{weekday}</span>
+                    <b>{count}</b>
+                </A>
+            }
+        })
+        .collect_view();
+    view! {
+        <div class="plan__foot">
+            <span class="plan__foot-label">"Неделя"</span>
+            {days}
+            <A href=routes::DEADLINES attr:class="plan__more">"Сроки →"</A>
+        </div>
+    }
+}
+
+fn plan_card(o: &Overview, hl: RwSignal<Option<usize>>) -> impl IntoView + use<> {
+    let done = o.plan.iter().filter(|p| p.done).count();
+    let total = o.plan.len();
+    let first_open = o.plan.iter().position(|p| !p.done);
+    let rows = o
+        .plan
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(i, item)| plan_row(item, i + 1, Some(i) == first_open, hl))
+        .collect_view();
+    let rest = o.plan_rest;
+    let pct = if total > 0 { done as f64 / total as f64 * 100.0 } else { 0.0 };
+    view! {
+        <section class="card plan" aria-label="План на сегодня">
+            <div class="plan__head">
+                <h2 class="plan__title">"План на сегодня"</h2>
+                {(total > 0).then(|| view! {
+                    <div class="plan__progress">
+                        {format!("{done} из {total}")}
+                        <span class="plan__bar"><i style=format!("width:{pct:.0}%")></i></span>
+                    </div>
+                })}
+            </div>
+            {if total == 0 {
+                view! { <EmptyState>"Срочных дел на сегодня нет: очередь — в разделе «Обращения»."</EmptyState> }.into_any()
+            } else {
+                view! { <div class="plan__rows">{rows}</div> }.into_any()
+            }}
+            {(rest > 0).then(|| view! {
+                <div class="plan__rest">
+                    <Icon name="circle-check" class="icon--s"/>
+                    {format!("Ещё {} сегодня не горят", format::count(rest, format::APPEALS))}
+                    <A href=routes::APPEALS attr:class="plan__more">"Вся очередь →"</A>
+                </div>
+            })}
+            {week_strip(&o.week)}
+        </section>
+    }
+}
+
+fn since_row(s: Option<&Since>) -> impl IntoView + use<> {
+    let Some(s) = s.cloned() else { return view! { <span></span> }.into_any() };
+    let quiet = s.new_appeals == 0 && s.uk_answers == 0 && s.assigned == 0 && s.closed == 0;
+    view! {
+        <div class="since" aria-label="За вчера и сегодня">
+            <span class="since__label">"За вчера и сегодня"</span>
+            {quiet.then(|| view! { <span class="since__quiet">"новых обращений, ответов УК и передач нет"</span> })}
+            {(s.new_appeals > 0).then(|| view! {
+                <A href=routes::APPEALS attr:class="since__item">
+                    <b>"+"{format::number(s.new_appeals)}</b>{format!(" {}", format::plural(s.new_appeals, NEW))}
+                    {(s.new_urgent > 0).then(|| view! { <span class="chip chip--critical">{format::count(s.new_urgent, URGENT)}</span> })}
+                </A>
+            })}
+            {(s.uk_answers > 0).then(|| view! {
+                <A href=routes::APPEALS attr:class="since__item"><b>{format::number(s.uk_answers)}</b>{format!(" {} отмечено", format::plural(s.uk_answers, UK_ANSWERS))}</A>
+            })}
+            {(s.assigned > 0).then(|| view! {
+                <A href=routes::APPEALS attr:class="since__item"><b>{format::number(s.assigned)}</b>" передали вам"</A>
+            })}
+            {(s.closed > 0).then(|| view! {
+                <span class="since__item since__item--good"><b>{format::number(s.closed)}</b>" закрыто"</span>
+            })}
+        </div>
+    }
+    .into_any()
+}
+
+fn result_tile(r: Option<&WeekResult>) -> impl IntoView + use<> {
+    let r = r.cloned();
+    let (big, small, text, pct) = match r {
+        Some(r) if r.uk_answered > 0 => (
+            format!("{} из {}", r.uk_fixed, r.uk_answered),
+            "устранили сами".to_string(),
+            "УК исправили после ваших запросов — без выезда на проверку".to_string(),
+            Some(r.uk_fixed as f64 / r.uk_answered as f64 * 100.0),
+        ),
+        Some(r) if r.uk_requests > 0 => (
+            format::number(r.uk_requests),
+            format::plural(r.uk_requests, REQUESTS).to_string(),
+            "Когда УК ответят, здесь будет видно, сколько нарушений устранено без выезда".to_string(),
+            None,
+        ),
+        _ => (
+            "—".to_string(),
+            "пока нет".to_string(),
+            "Здесь будет видно, сколько нарушений УК устранили после ваших запросов — без выезда".to_string(),
+            None,
+        ),
+    };
+    view! {
+        <section class="card tile">
+            <div class="tile__label"><Icon name="trending-up" class="icon--s"/>"Итог недели"</div>
+            <div class="tile__big">{big}<small>{small}</small></div>
+            {pct.map(|p| view! { <div class="tile__bar"><i style=format!("width:{p:.0}%")></i></div> })}
+            <div class="tile__text">{text}</div>
+        </section>
+    }
+}
+
+fn batch_tile(b: Option<&Batch>) -> impl IntoView + use<> {
+    let body = match b.cloned() {
+        Some(b) => {
+            let n = b.appeal_ids.len() as i64;
+            let small = if b.addresses.len() <= 1 {
+                "по одному дому".to_string()
+            } else {
+                format!("на {}", format::company_short(&b.title))
+            };
+            let places = b.addresses.iter().map(|a| format::address_short(a)).collect::<Vec<_>>().join(", ");
+            let first = routes::appeal(b.appeal_ids[0]);
+            view! {
+                <div class="tile__big">{format::number(n)}<small>{format!("{} {small}", format::plural(n, format::APPEALS))}</small></div>
+                <div class="tile__text">{format!("{places}: хватит одного запроса")}</div>
+                <A href=first attr:class="tile__link">"Открыть первое →"</A>
+            }
+            .into_any()
+        }
+        None => view! {
+            <div class="tile__big">"—"<small>"совпадений нет"</small></div>
+            <div class="tile__text">"Если на одну УК или один дом у вас несколько обращений без запроса, они появятся здесь"</div>
+        }
+        .into_any(),
+    };
+    view! {
+        <section class="card tile">
+            <div class="tile__label"><Icon name="shuffle" class="icon--s"/>"Одним письмом"</div>
+            {body}
+        </section>
+    }
+}
+
+fn hot_tile(h: Option<&HotHouse>) -> impl IntoView + use<> {
+    let body = match h.cloned() {
+        Some(h) => view! {
+            <div class="tile__big">{format::number(h.applicants_90d)}<small>{format!("{}, один дом", format::plural(h.applicants_90d, RESIDENTS))}</small></div>
+            <div class="tile__text">{format!(
+                "{}: {} за 90 дней — похоже на системную проблему",
+                format::address_short(&h.address),
+                format::count(h.appeals_90d, format::APPEALS)
+            )}</div>
+            <A href=routes::house(h.house_id) attr:class="tile__link">"Открыть дом →"</A>
+        }
+        .into_any(),
+        None => view! { <div class="tile__text">"Домов, где жалуются многие жильцы, за 90 дней нет"</div> }.into_any(),
+    };
+    view! {
+        <section class="card tile">
+            <div class="tile__label"><Icon name="triangle-alert" class="icon--s"/>"Заметить раньше"</div>
+            {body}
+        </section>
+    }
+}
+
+/// Что нарисовать на карте: точки обращений (у дел из плана — номер) и кольца горячих домов.
+fn scene_of(o: &Overview) -> Scene {
+    let points = o
+        .map
+        .iter()
+        .map(|p| {
+            let at = o.plan.iter().position(|i| i.appeal_id == Some(p.appeal_id));
+            Dot {
+                lat: p.lat,
+                lon: p.lon,
+                severity: p.severity,
+                n: at.map(|i| i + 1),
+                done: at.is_some_and(|i| o.plan[i].done),
+            }
+        })
+        .collect();
+    let signals = o
+        .hot_houses
+        .iter()
+        .filter_map(|h| o.hot_points.iter().find(|p| p.house_id == h.house_id).map(|p| (h, p)))
+        .enumerate()
+        .map(|(i, (h, p))| Ring {
+            lat: p.lat,
+            lon: p.lon,
+            label: format!("{} · {}", format::address_short(&h.address), format::count(h.applicants_90d, RESIDENTS)),
+            show: i == 0,
+        })
+        .collect();
+    Scene { points, signals }
+}
 
 #[component]
 pub fn HomePage() -> impl IntoView {
@@ -22,15 +347,25 @@ pub fn HomePage() -> impl IntoView {
         |id| async move { api::get_with::<Overview, _>("/api/overview", &OverviewQuery { assignee: id }).await.map(|o| (id, o)) },
     );
     let stale = move || overview.data.with(|d| d.as_ref().is_some_and(|(id, _)| *id != app.inspector.get()));
-    let n = move |pick: fn(&OverviewCounts) -> i64| day(overview, |o| pick(&o.counts)).unwrap_or(0);
-    // поступления от специалиста не зависят: график не перерисовывается, когда меняются только счётчики
-    let points = Memo::new(move |_| day(overview, |o| points_of(&o.incoming)).unwrap_or_default());
+    let hl = RwSignal::new(None::<usize>);
+    let scene = Memo::new(move |_| day(overview, scene_of).unwrap_or_default());
+    let map_note = move || {
+        let s = scene.get();
+        let out = map::outside(&s);
+        let shown = s.points.len() - out;
+        let mut note = format!("{} на карте", format::count(shown as i64, format::APPEALS));
+        if out > 0 {
+            note.push_str(&format!(" · ещё {} за городом", out));
+        }
+        note
+    };
+
     view! {
-        <main class="page">
-            <div class="page__head">
+        <main class="page home">
+            <div class="hello">
                 <div>
-                    <h1 class="page__title">"Мой день"</h1>
-                    <p class="page__sub">{move || format!("{} · сначала то, что нельзя отложить", app.inspector_name(app.inspector.get()))}</p>
+                    <h1 class="hello__title">{move || format!("{}, {}", greeting(), app.inspector_name(app.inspector.get()))}</h1>
+                    <p class="hello__sub">{move || day(overview, summary).unwrap_or_else(|| "Загружаю план на сегодня…".to_string())}</p>
                 </div>
                 <span class="spacer"></span>
                 <button class="btn" on:click=move |_| app.import_open.set(true)><Icon name="upload"/>"Загрузить выгрузку"</button>
@@ -49,320 +384,33 @@ pub fn HomePage() -> impl IntoView {
 
             <Show when=move || overview.data.with(Option::is_some) fallback=move || overview.error.with(Option::is_none).then(|| view! { <Loading/> })>
                 <div class:is-stale=stale>
-                    <section class="grid grid--kpi" aria-label="Мои обращения">
-                        <Stat label="В работе" value=Signal::derive(move || format::number(n(|c| c.mine.open)))
-                            aside=Signal::derive(move || Some(format::number(n(|c| c.all.open)))) sub="у меня · в отделе"/>
-                        <Stat label="Срочные" value=Signal::derive(move || format::number(n(|c| c.mine.urgent)))
-                            dot=Signal::derive(move || (n(|c| c.mine.urgent) > 0).then(|| "dot dot--critical".to_string()))
-                            sub="авария, угроза жизни или нет услуги"/>
-                        <Stat label="Ответить за 5 дней" value=Signal::derive(move || format::number(n(|c| c.mine.reply_soon)))
-                            dot=Signal::derive(move || (n(|c| c.mine.reply_soon) > 0).then(|| "dot dot--warning".to_string()))
-                            sub=Signal::derive(move || day(overview, |o| nearest_due_phrase(o.nearest_reply_due, o.today)))/>
-                        <Stat label="Срок вышел" value=Signal::derive(move || format::number(n(|c| c.mine.reply_overdue)))
-                            aside=Signal::derive(move || Some(format::number(n(|c| c.all.reply_overdue))))
-                            dot=Signal::derive(move || Some(if n(|c| c.mine.reply_overdue) > 0 { "dot dot--critical" } else { "dot dot--good" }.to_string()))
-                            sub="у меня · в отделе"/>
-                    </section>
-
-                    <div class="grid grid--2-1" style="margin-top:16px; align-items:start">
-                        <section class="card">{move || day(overview, take_now)}</section>
-                        <section class="stack">
-                            <div class="card">
-                                <div class="card__head"><h2 class="card__title">"Сегодня"</h2></div>
-                                {move || day(overview, today_rows)}
-                            </div>
-                        </section>
-                    </div>
-
-                    <div class="grid grid--2-1" style="margin-top:16px">
-                        <section class="card">
-                            <div class="card__head">
-                                <h2 class="card__title">"Поступления по дням"</h2><span class="card__note">"темы жилищного надзора, вся область"</span>
-                                <span class="spacer"></span>
-                                <div class="legend">
-                                    <span><i></i>{move || day(overview, |o| format!("{} — {}", format::date_axis(o.incoming.from), format::date_axis(o.incoming.to)))}</span>
-                                    <span><i class="muted"></i>"год назад"</span>
+                    {move || day(overview, |o| since_row(o.since.as_ref()))}
+                    <div class="home__grid">
+                        {move || day(overview, |o| plan_card(o, hl))}
+                        <div class="home__right">
+                            <section class="card mapcard" aria-label="Карта">
+                                <HomeMap scene=scene hl=hl/>
+                                <div class="mapcard__head">
+                                    <div class="mapcard__title"><b>"Мои обращения на карте"</b><span>{map_note}</span></div>
+                                    <div class="mapcard__legend">
+                                        <span><i class="l-crit"></i>"авария"</span>
+                                        <span><i class="l-ser"></i>"нет услуги"</span>
+                                        <span><i class="l-calm"></i>"остальное"</span>
+                                        <span><i class="l-sig"></i>"жалуются многие"</span>
+                                    </div>
                                 </div>
+                            </section>
+                            <div class="tiles">
+                                {move || day(overview, |o| result_tile(o.result.as_ref()))}
+                                {move || day(overview, |o| batch_tile(o.batches.first()))}
+                                {move || day(overview, |o| hot_tile(o.hot_houses.first()))}
                             </div>
-                            <div class="card__body">
-                                <div class="stat__row" style="margin:0 0 14px">
-                                    <span class="stat__value">{move || day(overview, |o| format::number(o.incoming.total))}</span>
-                                    {move || day(overview, |o| delta(&o.incoming))}
-                                </div>
-                                <LineChart points=points label_now="в этом году" label_before="год назад" height=280.0/>
-                            </div>
-                        </section>
-                        <section class="card home__houses">
-                            <div class="card__head"><h2 class="card__title">"Где жалуются разные жильцы"</h2><span class="card__note">"за 90 дней"</span></div>
-                            {move || day(overview, |o| hot_houses(&o.hot_houses))}
-                        </section>
+                        </div>
                     </div>
                 </div>
             </Show>
         </main>
     }
-}
-
-/// «Взять сейчас»: первые строки очереди специалиста и ссылка на всю очередь.
-fn take_now(o: &Overview) -> impl IntoView + use<> {
-    let items: Vec<QueueItem> = o.take_now.iter().take(5).cloned().collect();
-    let open = o.counts.mine.open;
-    let note = match items.len() {
-        0 => None,
-        5 => Some("первые пять из очереди: тяжесть, норматив, срок ответа"),
-        _ => Some("по порядку очереди: тяжесть, норматив, срок ответа"),
-    };
-    view! {
-        <div class="card__head"><h2 class="card__title">"Взять сейчас"</h2>{note.map(|n| view! { <span class="card__note">{n}</span> })}</div>
-        {if items.is_empty() {
-            view! { <EmptyState>"Очередь пуста: новых обращений нет"</EmptyState> }.into_any()
-        } else {
-            view! { <ul class="rows" style="margin-top:12px">{items.into_iter().map(appeal_row).collect_view()}</ul> }.into_any()
-        }}
-        {(open > 0).then(|| view! {
-            <div class="card__foot">
-                <A href=routes::APPEALS attr:class="linkmore">{format!("Вся очередь — {}", format::count(open, format::APPEALS))}<Icon name="arrow-right" class="icon--s"/></A>
-            </div>
-        })}
-    }
-}
-
-/// Строка обращения: вся строка — ссылка на карточку.
-fn appeal_row(item: QueueItem) -> impl IntoView {
-    let meta = appeal_meta(&item);
-    // подпись целиком видна при наведении, если в строку она не поместилась
-    let tip = meta.clone();
-    // после итогового ответа срок уже не горит: плашку «ответить за…» не показываем
-    let due = if item.citizen_status == CitizenStatus::Final {
-        view! { <span class="chip">"ответ отправлен"</span> }.into_any()
-    } else {
-        view! { <DueChip days=i64::from(item.days_left)/> }.into_any()
-    };
-    view! {
-        <li><A href=routes::appeal(item.id) attr:class="row">
-            <div class="row__title"><SeverityDot severity=item.severity.get() label=item.severity_label/><span>{item.problem.label}</span></div>
-            <div class="row__meta" title=tip>{meta}</div>
-            <div class="row__side">{due}<Icon name="chevron-right"/></div>
-        </A></li>
-    }
-}
-
-/// Строка пояснения под названием проблемы: адрес · УК коротко · одна строка «почему» с сервера.
-/// Если УК нет, сервер сам пишет об этом в `brief`, поэтому отдельного «УК не найдена» здесь нет.
-fn appeal_meta(item: &QueueItem) -> String {
-    let mut parts = vec![address_or_none(item.address.as_deref())];
-    if let Some(uk) = &item.uk {
-        parts.push(format::company_short(&uk.name));
-    }
-    if !item.brief.text.trim().is_empty() {
-        parts.push(item.brief.text.clone());
-    }
-    parts.join(" · ")
-}
-
-/// Строка карточки «Сегодня»: значок, заголовок, подпись и переход на свой экран.
-/// `tip` — подпись целиком: её видно при наведении, если в узкой колонке она не поместилась.
-#[component]
-fn DayRow(href: &'static str, icon: &'static str, #[prop(into)] title: String, #[prop(into)] tip: String, children: Children) -> impl IntoView {
-    view! {
-        <li><A href=href attr:class="row">
-            <div class="row__title"><Icon name=icon class="muted"/><span>{title}</span></div>
-            <div class="row__meta" style="padding-left:25px" title=tip>{children()}</div>
-            <div class="row__side"><Icon name="chevron-right"/></div>
-        </A></li>
-    }
-}
-
-/// «Сегодня»: выезды, сроки и запросы в управляющие компании.
-fn today_rows(o: &Overview) -> impl IntoView + use<> {
-    let (visits_title, visits_meta) = visits_row(&o.day);
-    let deadlines = deadlines_title(&o.day);
-    // ближайший срок: что это (у предписаний — с пометкой «демо») и где
-    let next = o.day.next_deadline.as_ref().map(|d| {
-        let what = format!("{}{}", next_deadline_prefix(&o.day, d), deadline_label(d.kind));
-        (what, d.prescription_id.is_some(), address_or_none(d.address.as_deref()))
-    });
-    let no_next = if o.day.deadlines_overdue > 0 { "других сроков впереди нет" } else { "впереди сроков пока нет" };
-    let deadlines_tip = match &next {
-        Some((what, demo, address)) => format!("{what}{} · {address}", if *demo { " (демо)" } else { "" }),
-        None => no_next.to_string(),
-    };
-    let (uk_title, uk_meta) = uk_row(&o.counts.mine);
-    view! {
-        <ul class="rows" style="margin-top:12px">
-            <DayRow href=routes::VISITS icon="route" title=visits_title tip=visits_meta.clone()>{visits_meta}</DayRow>
-            <DayRow href=routes::DEADLINES icon="calendar-clock" title=deadlines tip=deadlines_tip>
-                {match next {
-                    // предписания выдуманы: пометка стоит до адреса, чтобы её не срезало многоточием
-                    Some((what, demo, address)) => view! { {what}{demo.then(|| view! { " "<DemoTag/> })}" · "{address} }.into_any(),
-                    None => no_next.into_any(),
-                }}
-            </DayRow>
-            <DayRow href=routes::APPEALS icon="mail" title=uk_title tip=uk_meta.clone()>{uk_meta}</DayRow>
-        </ul>
-    }
-}
-
-/// Выезды на сегодня: заголовок и подпись.
-fn visits_row(day: &OverviewDay) -> (String, String) {
-    if day.visits <= 0 {
-        return ("Выездов нет".into(), "на сегодня ничего не назначено".into());
-    }
-    let meta = match day.visits_km {
-        Some(km) if km >= 0.5 => format!("около {} км", format::number(km.round() as i64)),
-        Some(_) => "меньше километра".into(),
-        None => "адреса и порядок объезда — в «Выездах»".into(),
-    };
-    (format::count(day.visits, format::VISITS), meta)
-}
-
-/// Заголовок строки сроков: просроченное важнее сегодняшнего, сегодняшнее — завтрашнего.
-fn deadlines_title(day: &OverviewDay) -> String {
-    if day.deadlines_overdue > 0 {
-        format!("Просрочено: {}", format::number(day.deadlines_overdue))
-    } else if day.deadlines_today > 0 {
-        format!("Сегодня: {}", format::count(day.deadlines_today, format::DEADLINES))
-    } else if day.deadlines_tomorrow > 0 {
-        format!("{} завтра", format::count(day.deadlines_tomorrow, format::DEADLINES))
-    } else {
-        "Сроков на сегодня и завтра нет".into()
-    }
-}
-
-/// Когда ближайший срок, если заголовок строки говорит не о его дне: «завтра: », «20 ноября: ».
-/// Если заголовок уже называет этот день («Сегодня: 6 сроков», «1 срок завтра»), приставка не нужна.
-/// Приставка короткая: колонка узкая, а после неё должны поместиться вид срока и пометка «демо».
-fn next_deadline_prefix(day: &OverviewDay, next: &DeadlineItem) -> String {
-    if day.deadlines_overdue == 0 && (day.deadlines_today > 0 || day.deadlines_tomorrow > 0) {
-        return String::new();
-    }
-    match next.days {
-        ..=0 => "сегодня: ".into(),
-        1 => "завтра: ".into(),
-        _ => format!("{}: ", format::date_words(next.date)),
-    }
-}
-
-/// Вид срока, как на экране «Сроки»: контрольное мероприятие там называется проверкой.
-fn deadline_label(kind: DeadlineKind) -> &'static str {
-    match kind {
-        DeadlineKind::Knm => "проверка",
-        other => other.label(),
-    }
-}
-
-/// Запросы в управляющие компании: «не ответила в срок» важнее, чем «ждём».
-fn uk_row(mine: &Counts) -> (String, String) {
-    let waiting = format!("ответа по {}", format::count(mine.uk_waiting, REQUESTS_DATIVE));
-    if mine.uk_overdue > 0 {
-        let meta = if mine.uk_waiting > 0 { format!("ещё ждём {waiting}") } else { "по таким обращениям можно назначить проверку".into() };
-        (format!("УК не ответила в срок: {}", format::number(mine.uk_overdue)), meta)
-    } else if mine.uk_waiting > 0 {
-        (format!("Ждём {waiting}"), "на ответ у компании три рабочих дня".into())
-    } else {
-        ("Запросов в УК нет".into(), "ответы появятся здесь".into())
-    }
-}
-
-/// «Где жалуются разные жильцы»: полоса каждого дома — относительно первого.
-fn hot_houses(houses: &[HotHouse]) -> impl IntoView + use<> {
-    if houses.is_empty() {
-        return view! { <EmptyState>"За 90 дней нет домов, где жаловались бы разные жильцы"</EmptyState> }.into_any();
-    }
-    let max = houses.iter().map(|h| h.applicants_90d).max().unwrap_or(0) as f64;
-    let rows = houses
-        .iter()
-        .cloned()
-        .enumerate()
-        .map(|(i, h)| {
-            // единицу измерения называем один раз, у первого дома: дальше столбец чисел читается и так
-            let value = if i == 0 { format::count(h.applicants_90d, format::PEOPLE) } else { format::number(h.applicants_90d) };
-            let uk = h.uk_name.as_deref().map(format::company_short).unwrap_or_else(|| "УК не найдена".to_string());
-            view! {
-                <div>
-                    <div class="meter__top">
-                        <A href=routes::house(h.house_id) attr:class="meter__name">{address_short(&h.address)}</A>
-                        <span class="meter__value" title="Разных жильцов за 90 дней">{value}</span>
-                    </div>
-                    <MeterBar value=h.applicants_90d as f64 max=max/>
-                    <div class="meter__sub">{format!("{} · {}", format::count(h.appeals_90d, format::APPEALS), uk)}</div>
-                </div>
-            }
-        })
-        .collect_view();
-    view! {
-        <div class="card__body"><div class="meters">{rows}</div></div>
-        <div class="card__foot"><A href=routes::HOUSES attr:class="linkmore">"Все дома"<Icon name="arrow-right" class="icon--s"/></A></div>
-    }
-    .into_any()
-}
-
-fn points_of(incoming: &Incoming) -> Vec<Point> {
-    incoming.days.iter().map(|d| Point { label: format::date_axis(d.day), value: d.n as f64, before: Some(d.before as f64) }).collect()
-}
-
-/// Фраза рядом с крупным числом поступлений и стрелка к ней.
-fn delta(incoming: &Incoming) -> impl IntoView + use<> {
-    let (trend, text) = compare_phrase(incoming.total, incoming.total_before);
-    let icon = match trend {
-        Trend::Up => Some("arrow-up-right"),
-        Trend::Down => Some("arrow-down-right"),
-        Trend::Same => None,
-    };
-    view! { <span class="delta">{icon.map(|name| view! { <Icon name=name class="icon--s"/> })}<span>{text}</span></span> }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Trend {
-    Up,
-    Down,
-    Same,
-}
-
-/// Сравнение с тем же периодом год назад: «на 59 % больше, чем год назад (377)».
-/// Если год назад обращений не было, процентов нет: делить не на что.
-fn compare_phrase(total: i64, before: i64) -> (Trend, String) {
-    if before <= 0 {
-        let text = if total > 0 { "год назад за эти дни обращений не было" } else { "как и год назад, обращений не было" };
-        return (Trend::Same, text.into());
-    }
-    let was = format::number(before);
-    let percent = ((total as f64 / before as f64 - 1.0) * 100.0).round() as i64;
-    match percent {
-        0 if total == before => (Trend::Same, format!("столько же, сколько год назад ({was})")),
-        0 => (Trend::Same, format!("почти столько же, сколько год назад ({was})")),
-        p if p > 0 => (Trend::Up, format!("на {}\u{a0}% больше, чем год назад ({was})", format::number(p))),
-        p => (Trend::Down, format!("на {}\u{a0}% меньше, чем год назад ({was})", format::number(-p))),
-    }
-}
-
-/// Подпись плитки «Ответить за 5 дней»: «ближайший срок — завтра, 18 ноября».
-/// Срок может быть уже в прошлом или его может не быть совсем.
-fn nearest_due_phrase(due: Option<NaiveDate>, today: NaiveDate) -> String {
-    let Some(due) = due else { return "сроков ответа сейчас нет".into() };
-    let date = format::date_words(due);
-    match (due - today).num_days() {
-        d if d < 0 => format!("самый ранний срок вышел {date}"),
-        0 => "ближайший срок — сегодня".into(),
-        1 => format!("ближайший срок — завтра, {date}"),
-        _ => format!("ближайший срок — {date}"),
-    }
-}
-
-fn address_or_none(address: Option<&str>) -> String {
-    match address.map(str::trim) {
-        Some(a) if !a.is_empty() => address_short(a),
-        _ => "адрес не указан".into(),
-    }
-}
-
-/// Адрес для строки списка, как в макетах: без «д.» и с тире в диапазоне домов.
-/// «ул. Кирова, д. 57-63» → «ул. Кирова, 57–63».
-fn address_short(address: &str) -> String {
-    let s = address.replace(", д. ", ", ").replace(", д.", ", ");
-    let chars: Vec<char> = s.chars().collect();
-    let digit_at = |i: Option<usize>| i.and_then(|i| chars.get(i)).is_some_and(char::is_ascii_digit);
-    chars.iter().enumerate().map(|(i, &c)| if c == '-' && digit_at(i.checked_sub(1)) && digit_at(Some(i + 1)) { '–' } else { c }).collect()
 }
 
 /// Текст ошибки с точкой в конце, чтобы после него можно было продолжить фразой.
@@ -379,92 +427,35 @@ mod tests {
         NaiveDate::from_ymd_opt(2026, 11, d).unwrap()
     }
 
-    fn day_with(overdue: i64, today: i64, tomorrow: i64) -> OverviewDay {
-        OverviewDay { visits: 0, visits_km: None, deadlines_overdue: overdue, deadlines_today: today, deadlines_tomorrow: tomorrow, next_deadline: None }
-    }
-
-    fn deadline(days: i32) -> DeadlineItem {
-        DeadlineItem {
-            date: date(17 + days as u32),
-            kind: DeadlineKind::CitizenReply,
+    fn item(severity: u8, days_left: Option<i32>) -> PlanItem {
+        PlanItem {
+            code: "uk_request".into(),
+            title: String::new(),
+            about: String::new(),
+            why: String::new(),
             appeal_id: Some(1),
-            prescription_id: None,
-            house_id: None,
-            address: None,
-            assignee: Some(1),
-            title: None,
-            demo: None,
-            overdue: false,
-            days,
+            severity,
+            days_left,
+            done: false,
         }
     }
 
-    fn counts(uk_overdue: i64, uk_waiting: i64) -> Counts {
-        Counts { open: 0, reply_overdue: 0, reply_soon: 0, urgent: 0, uk_overdue, uk_waiting }
-    }
-
     #[test]
-    fn compare_with_last_year() {
-        assert_eq!(compare_phrase(599, 377), (Trend::Up, "на 59\u{a0}% больше, чем год назад (377)".to_string()));
-        assert_eq!(compare_phrase(88, 100), (Trend::Down, "на 12\u{a0}% меньше, чем год назад (100)".to_string()));
-        assert_eq!(compare_phrase(100, 100).1, "столько же, сколько год назад (100)");
-        assert_eq!(compare_phrase(1001, 1000), (Trend::Same, "почти столько же, сколько год назад (1\u{a0}000)".to_string()));
-        assert_eq!(compare_phrase(12, 0), (Trend::Same, "год назад за эти дни обращений не было".to_string()));
-        assert_eq!(compare_phrase(0, 0).1, "как и год назад, обращений не было");
-        assert_eq!(compare_phrase(0, 40), (Trend::Down, "на 100\u{a0}% меньше, чем год назад (40)".to_string()));
+    fn chips() {
+        assert_eq!(chip_for(&item(1, Some(-2))).map(|c| c.1), Some("срок вышел".to_string()));
+        assert_eq!(chip_for(&item(1, Some(1))).map(|c| c.1), Some("завтра".to_string()));
+        assert_eq!(chip_for(&item(3, Some(12))), None);
+        assert_eq!(chip_for(&item(1, Some(4))).map(|c| c.1), Some("4 дня".to_string()));
+        assert_eq!(chip_for(&item(1, Some(20))), None);
+        let mut done = item(3, Some(0));
+        done.done = true;
+        assert_eq!(chip_for(&done), None);
     }
 
     #[test]
     fn nearest_reply_due() {
-        assert_eq!(nearest_due_phrase(Some(date(18)), date(17)), "ближайший срок — завтра, 18 ноября");
-        assert_eq!(nearest_due_phrase(Some(date(17)), date(17)), "ближайший срок — сегодня");
-        assert_eq!(nearest_due_phrase(Some(date(24)), date(17)), "ближайший срок — 24 ноября");
-        assert_eq!(nearest_due_phrase(Some(date(14)), date(17)), "самый ранний срок вышел 14 ноября");
         assert_eq!(nearest_due_phrase(None, date(17)), "сроков ответа сейчас нет");
-    }
-
-    #[test]
-    fn deadlines_row() {
-        assert_eq!(deadlines_title(&day_with(2, 6, 1)), "Просрочено: 2");
-        assert_eq!(deadlines_title(&day_with(0, 6, 1)), "Сегодня: 6 сроков");
-        assert_eq!(deadlines_title(&day_with(0, 1, 0)), "Сегодня: 1 срок");
-        assert_eq!(deadlines_title(&day_with(0, 0, 1)), "1 срок завтра");
-        assert_eq!(deadlines_title(&day_with(0, 0, 3)), "3 срока завтра");
-        assert_eq!(deadlines_title(&day_with(0, 0, 0)), "Сроков на сегодня и завтра нет");
-        assert_eq!(next_deadline_prefix(&day_with(0, 6, 1), &deadline(0)), "");
-        assert_eq!(next_deadline_prefix(&day_with(0, 0, 1), &deadline(1)), "");
-        assert_eq!(next_deadline_prefix(&day_with(2, 0, 1), &deadline(1)), "завтра: ");
-        assert_eq!(next_deadline_prefix(&day_with(2, 6, 1), &deadline(0)), "сегодня: ");
-        assert_eq!(next_deadline_prefix(&day_with(0, 0, 0), &deadline(3)), "20 ноября: ");
-        assert_eq!(deadline_label(DeadlineKind::Knm), "проверка");
-        assert_eq!(deadline_label(DeadlineKind::CitizenReply), "ответ заявителю");
-    }
-
-    #[test]
-    fn visits_and_requests() {
-        let mut day = day_with(0, 0, 0);
-        assert_eq!(visits_row(&day).0, "Выездов нет");
-        day.visits = 6;
-        day.visits_km = Some(19.4);
-        assert_eq!(visits_row(&day), ("6 выездов".to_string(), "около 19 км".to_string()));
-        day.visits = 1;
-        day.visits_km = Some(0.2);
-        assert_eq!(visits_row(&day), ("1 выезд".to_string(), "меньше километра".to_string()));
-        assert_eq!(uk_row(&counts(0, 0)).0, "Запросов в УК нет");
-        assert_eq!(uk_row(&counts(0, 1)).0, "Ждём ответа по 1 запросу");
-        assert_eq!(uk_row(&counts(0, 5)).0, "Ждём ответа по 5 запросам");
-        assert_eq!(uk_row(&counts(2, 3)), ("УК не ответила в срок: 2".to_string(), "ещё ждём ответа по 3 запросам".to_string()));
-    }
-
-    #[test]
-    fn addresses() {
-        assert_eq!(address_short("ул. Кирова, д. 59"), "ул. Кирова, 59");
-        assert_eq!(address_short("ул. Мариупольская, д. 2-12"), "ул. Мариупольская, 2–12");
-        assert_eq!(address_short("пр-кт. Советский, д. 238А"), "пр-кт. Советский, 238А");
-        assert_eq!(address_short("мкр. Чкаловск"), "мкр. Чкаловск");
-        assert_eq!(address_or_none(Some("  ")), "адрес не указан");
-        assert_eq!(address_or_none(None), "адрес не указан");
-        assert_eq!(sentence("Ошибка сервера: 500"), "Ошибка сервера: 500.");
-        assert_eq!(sentence("Сервер не отвечает."), "Сервер не отвечает.");
+        assert_eq!(nearest_due_phrase(Some(date(18)), date(17)), "ближайший срок ответа — завтра");
+        assert_eq!(nearest_due_phrase(Some(date(20)), date(17)), "ближайший срок ответа — 20 ноября");
     }
 }

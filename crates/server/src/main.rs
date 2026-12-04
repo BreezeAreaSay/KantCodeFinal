@@ -24,6 +24,7 @@ mod load;
 mod meta;
 mod overview;
 mod params;
+mod plan;
 mod queue;
 mod recompute;
 mod search;
