@@ -8,5 +8,8 @@ cargo build --release -p inspector-server -p inspector-loader
 (cd crates/web && trunk build --release)
 mkdir -p bin
 T="${CARGO_TARGET_DIR:-target}"
-cp "$T/release/inspector" "$T/release/inspector-loader" bin/
+# работающую программу перезаписать нельзя («Text file busy»): кладём рядом и подменяем переименованием
+for f in inspector inspector-loader; do
+  cp "$T/release/$f" "bin/$f.new" && mv -f "bin/$f.new" "bin/$f"
+done
 echo "готово: bin/inspector, bin/inspector-loader, интерфейс в crates/web/dist"
