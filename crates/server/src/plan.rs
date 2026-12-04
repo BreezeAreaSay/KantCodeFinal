@@ -218,11 +218,17 @@ pub async fn extra(
     .iter()
     .map(|r| {
         let severity: i32 = r.try_get("severity")?;
+        let appeal_id: AppealId = r.try_get("id")?;
+        let item = items.iter().find(|i| i.id == appeal_id);
         Ok(MapPoint {
-            appeal_id: r.try_get("id")?,
+            appeal_id,
             severity: severity.clamp(0, 3) as u8,
             lat: r.try_get("lat")?,
             lon: r.try_get("lon")?,
+            label: item.map(|i| i.problem.label.clone()).unwrap_or_default(),
+            address: item.and_then(|i| i.address.clone()),
+            days_left: item.map_or(0, |i| i.days_left),
+            house_id: item.and_then(|i| i.house_id),
         })
     })
     .collect::<ApiResult<Vec<_>>>()?;

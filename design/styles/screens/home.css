@@ -63,7 +63,7 @@ a.since__item:hover { box-shadow: inset 0 0 0 1px var(--border-strong); }
 .mapcard__title { padding: 8px 12px; }
 .mapcard__title b { font-size: 14px; font-weight: 600; display: block; }
 .mapcard__title span { font-size: 12px; color: var(--text-3); }
-.mapcard__legend { margin-left: auto; display: flex; white-space: nowrap; gap: 12px; align-items: center; padding: 7px 12px; font-size: 12px; color: var(--text-2); }
+.mapcard__legend { margin-left: auto; display: flex; white-space: nowrap; gap: 2px; align-items: center; padding: 3px; font-size: 12px; color: var(--text-2); }
 .mapcard__legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
 .mapcard__legend .l-crit { background: var(--critical); }
 .mapcard__legend .l-ser { background: var(--serious); }
@@ -96,3 +96,34 @@ a.since__item:hover { box-shadow: inset 0 0 0 1px var(--border-strong); }
   .home__grid { grid-template-columns: 1fr; }
   .tiles { grid-template-columns: 1fr; }
 }
+
+/* легенда — она же фильтр */
+.mapcard__chip { display: inline-flex; align-items: center; height: 26px; padding: 0 9px; border: 0; border-radius: 6px; background: none;
+  color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer; }
+.mapcard__chip:hover { background: var(--surface-2); }
+.mapcard__chip.is-off { color: var(--text-3); text-decoration: line-through; }
+.mapcard__chip.is-off i { opacity: .35; }
+.mapcard__all { display: block; margin-top: 6px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
+.todo.is-hl { background: var(--surface-2); }
+/* метки нажимаются */
+.numpin, .dotpin, .sigpin { cursor: pointer; }
+.dotpin { position: relative; }
+.dotpin--many { width: 18px; height: 18px; margin: -9px 0 0 -9px; }
+.pincount { position: absolute; top: -7px; right: -9px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--surface);
+  color: var(--text); font: 600 10.5px/16px var(--font); text-align: center; box-shadow: 0 0 0 1.5px var(--border-strong); }
+.numpin { position: relative; }
+/* карточка по нажатию на метку */
+.mpop-wrap .leaflet-popup-content-wrapper { background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow-pop); }
+.mpop-wrap .leaflet-popup-tip { background: var(--surface); border: 1px solid var(--border-strong); }
+.mpop-wrap .leaflet-popup-content { margin: 12px 14px; font-family: var(--font); font-size: 13px; line-height: 1.4; }
+.mpop-wrap a.leaflet-popup-close-button { color: var(--text-3); }
+.mpop__item + .mpop__item { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.mpop__title { font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 6px; padding-right: 14px; }
+.mpop__n { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; background: var(--critical); color: #fff; font-size: 11px; }
+.mpop__meta { color: var(--text-3); font-size: 12.5px; margin-top: 2px; }
+.mpop__meta .chip { height: 20px; font-size: 11.5px; padding: 0 7px; }
+.mpop__step { color: var(--text-2); font-size: 12.5px; margin: 6px 0; }
+.mpop__note { font-size: 12px; color: var(--text-2); background: var(--surface-2); border-radius: 6px; padding: 6px 8px; margin-bottom: 10px; }
+.mpop .btn { margin-top: 2px; color: var(--on-accent); }
+.mpop a.mpop__link { display: inline-block; margin-top: 6px; color: var(--accent); text-decoration: none; font-size: 12.5px; }
+.btn--s { height: 28px; padding: 0 10px; font-size: 12.5px; }
