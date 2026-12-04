@@ -611,10 +611,10 @@ mod tests {
 
     #[test]
     fn chips() {
-        assert_eq!(chip_for(&item(1, Some(-2))).map(|c| c.1), Some("ответ просрочен на 2 дн.".to_string()));
-        assert_eq!(chip_for(&item(1, Some(1))).map(|c| c.1), Some("ответ завтра".to_string()));
+        assert_eq!(chip_for(&item(1, Some(-2))).map(|c| c.1), Some("ответ · просрочено на 2 дн.".to_string()));
+        assert_eq!(chip_for(&item(1, Some(1))).map(|c| c.1), Some("ответ · завтра".to_string()));
         assert_eq!(chip_for(&item(3, Some(12))), None);
-        assert_eq!(chip_for(&item(1, Some(4))).map(|c| c.1), Some("ответ через 4 дн.".to_string()));
+        assert_eq!(chip_for(&item(1, Some(4))).map(|c| c.1), Some("ответ · через 4 дн.".to_string()));
         assert_eq!(chip_for(&item(1, Some(20))), None);
         let mut done = item(3, Some(0));
         done.done = true;
