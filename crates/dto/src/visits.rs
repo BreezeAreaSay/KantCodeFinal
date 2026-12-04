@@ -29,8 +29,8 @@ pub struct VisitPoint {
     /// Номер обращения.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appeal_id: Option<AppealId>,
-    /// Номер дома в базе.
-    pub house_id: HouseId,
+    /// Номер дома в базе; отсутствует, если обращение не привязано к дому.
+    pub house_id: Option<HouseId>,
     /// Адрес дома.
     pub address: Option<String>,
     /// Широта; `null`, если у дома нет координат.

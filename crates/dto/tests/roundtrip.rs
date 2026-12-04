@@ -569,6 +569,11 @@ fn visits() {
         "lat": null, "lon": null, "inspector": null, "priority": 3}));
     assert_eq!((knm.kind, knm.prescription_id.as_deref(), knm.demo), (VisitKind::Knm, None, None));
 
+    let without_house: VisitPoint = assert_roundtrip(json!({
+        "kind": "контрольное мероприятие", "title": null, "appeal_id": 42, "house_id": null,
+        "address": "Адрес из обращения", "lat": null, "lon": null, "inspector": 1, "priority": 3}));
+    assert_eq!(without_house.house_id, None);
+
     let ordered: VisitsResponse = assert_roundtrip(json!({
         "day": "2026-11-19", "ordered": true, "km_straight": 19.4,
         "points": [serde_json::to_value(&check).unwrap(), serde_json::to_value(&knm).unwrap()],

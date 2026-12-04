@@ -121,6 +121,7 @@ fn router(app: AppState) -> Router {
         .route("/api/companies/{inn}", get(companies::get_company))
         .route("/api/deadlines", get(deadlines::deadlines))
         .route("/api/visits", get(visits::visits))
+        .route("/api/visits/free-days", get(visits::free_days))
         .route("/api/geocode", get(geocode::geocode))
         .route("/api/overview", get(overview::overview))
         .route("/api/load", get(load::load))
@@ -367,8 +368,8 @@ async fn run(args: &[String]) -> Result<(), String> {
             let inbox = demo::seed_inbox(&tx, &app).await?;
             tx.commit().await.map_err(|e| e.to_string())?;
             println!(
-                "демо-действия добавлены: {} записей журнала у {} специалистов, закрыто обращений: {}",
-                done.events, done.inspectors, done.closed
+                "демо-действия добавлены: {} записей журнала у {} специалистов, закрыто обращений: {}, перенесено выездов: {}",
+                done.events, done.inspectors, done.closed, done.moved_visits
             );
             if let Some(s) = staged {
                 println!("этапы: у инспектора {}, у администратора {}; записей журнала у администратора: {inbox}", s.with_actions + s.kept, s.admin);
