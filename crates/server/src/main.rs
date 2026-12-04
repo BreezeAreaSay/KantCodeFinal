@@ -46,6 +46,7 @@ use axum::Router;
 use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post};
 use inspector_domain::ProblemTypes;
+use inspector_domain::calendar::{self, Calendar};
 use tower_http::compression::CompressionLayer;
 
 use crate::app::{App, AppState};
@@ -77,6 +78,14 @@ fn app(pool_size: usize) -> Result<App, String> {
         ProblemTypes::from_path(&config)
     } else {
         ProblemTypes::load_default()
+    }
+    .map_err(|e| e.to_string())?;
+    // производственный календарь нужен срокам УК; плохой файл — отказ запуска, а не ошибка посреди запроса
+    let holidays = settings.root.join("config").join("holidays.json");
+    if holidays.is_file() {
+        Calendar::from_path(&holidays).map(calendar::install)
+    } else {
+        calendar::init()
     }
     .map_err(|e| e.to_string())?;
     let pool = db::pool(settings.database_url(), pool_size)?;
@@ -144,6 +153,7 @@ async fn recompute_all(app: &App) -> Result<i64, String> {
         .get()
         .await
         .map_err(|e| format!("нет соединения с базой: {e}"))?;
+    db::migrate(&client).await.map_err(failed)?;
     let tx = client.transaction().await.map_err(|e| e.to_string())?;
     let today = db::today_of(&tx).await.map_err(failed)?;
     let n = recompute::recompute(&tx, app, None, today)
@@ -162,11 +172,13 @@ async fn recompute_if_stale(app: &App) -> Result<(), String> {
         .get()
         .await
         .map_err(|e| format!("нет соединения с базой: {e}"))?;
+    db::migrate(&client).await.map_err(failed)?;
     let today = db::today_of(&client).await.map_err(failed)?;
+    // строка без срока инспектора посчитана до его появления: её тоже досчитываем
     let stale: i64 = db::one(
         &client,
         "select count(*) n from appeals a left join appeal_state s on s.appeal_id = a.id
-           where a.is_open and (s.appeal_id is null or s.as_of <> $1)",
+           where a.is_open and (s.appeal_id is null or s.as_of <> $1 or s.inspect_due is null)",
         &[&today],
     )
     .await
@@ -329,8 +341,11 @@ async fn run(args: &[String]) -> Result<(), String> {
             let app = app(1)?;
             let mut client = app.pool.get().await.map_err(|e| format!("нет соединения с базой: {e}"))?;
             let tx = client.transaction().await.map_err(|e| e.to_string())?;
-            let done = stages::distribute(&tx, !has("--dry-run"), has("--force")).await.map_err(|e| e.detail)?;
-            tx.commit().await.map_err(|e| e.to_string())?;
+            let done = stages::distribute(&tx, &app, has("--force")).await.map_err(|e| e.detail)?;
+            // пробный запуск считает так же, но не фиксирует транзакцию
+            if !has("--dry-run") {
+                tx.commit().await.map_err(|e| e.to_string())?;
+            }
             match done {
                 Some(s) => println!(
                     "{}открытых обращений {}: у инспектора {} (уже были действия, предписание или КНМ) и ещё {} (каждое пятое по приоритету), у администратора {}",
@@ -346,24 +361,28 @@ async fn run(args: &[String]) -> Result<(), String> {
             let mut client = app.pool.get().await.map_err(|e| format!("нет соединения с базой: {e}"))?;
             let tx = client.transaction().await.map_err(|e| e.to_string())?;
             stages::ensure_column(&tx).await.map_err(|e| e.detail)?;
-            // цепочки «КНМ → предписание → проверка» у Инспектора 1 и 2 берут обращения раньше основного демо, пока
-            // у инспекторов есть обращения без действий; в базе, где демо уже было, добавляются отдельно
-            let chains = demo::seed_chains(&tx, &app).await?;
-            let seeded = demo::seed(&tx, &app).await?;
-            match &seeded {
-                Some(done) => {
-                    // после демо-действий обращения с действиями инспектора переходят к нему, остальные — к администратору
-                    let staged = stages::distribute(&tx, true, true).await.map_err(|e| e.detail)?;
-                    let inbox = demo::seed_inbox(&tx, &app).await?;
-                    println!(
-                        "демо-действия добавлены: {} записей журнала у {} специалистов, закрыто обращений: {}",
-                        done.events, done.inspectors, done.closed
-                    );
-                    if let Some(s) = staged {
-                        println!("этапы: у инспектора {}, у администратора {}; записей журнала у администратора: {inbox}", s.with_actions + s.kept, s.admin);
-                    }
+            let chains;
+            if demo::already(&tx).await? {
+                println!("демо-действия уже добавлены; заново — `inspector-loader load` (или deploy/install.sh --reload), затем `inspector demo`");
+                // базе, где демо уже было до цепочек, они добавляются без сброса этапов
+                chains = demo::seed_chains(&tx, &app).await?;
+            } else {
+                // демо выбирает обращения по приоритету, а он зависит от этапа: начинаем с одинакового состояния
+                stages::reset(&tx, &app).await.map_err(|e| e.detail)?;
+                // цепочки «КНМ → предписание → проверка» у Инспектора 1 и 2 берут обращения раньше основного демо, пока
+                // у инспекторов есть обращения без действий
+                chains = demo::seed_chains(&tx, &app).await?;
+                let done = demo::seed(&tx, &app).await?.ok_or("демо-действия уже добавлены")?;
+                // после демо-действий обращения с действиями инспектора переходят к нему, остальные — к администратору
+                let staged = stages::distribute(&tx, &app, true).await.map_err(|e| e.detail)?;
+                let inbox = demo::seed_inbox(&tx, &app).await?;
+                println!(
+                    "демо-действия добавлены: {} записей журнала у {} специалистов, закрыто обращений: {}",
+                    done.events, done.inspectors, done.closed
+                );
+                if let Some(s) = staged {
+                    println!("этапы: у инспектора {}, у администратора {}; записей журнала у администратора: {inbox}", s.with_actions + s.kept, s.admin);
                 }
-                None => println!("демо-действия уже добавлены; заново — `inspector-loader load` (или deploy/install.sh --reload), затем `inspector demo`"),
             }
             tx.commit().await.map_err(|e| e.to_string())?;
             if chains.appeals > 0 {

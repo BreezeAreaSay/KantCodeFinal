@@ -118,6 +118,7 @@ mod tests {
             answer: None,
             is_open: true,
             assignee: Some(1),
+            stage: dto::AppealStage::Inspector,
             problem: AppealProblem {
                 code: "roof_leak".into(),
                 label: "Протечка кровли".into(),
@@ -138,6 +139,8 @@ mod tests {
                 severity_label: "авария".into(),
                 days_left: 2,
                 reply_due: date(19, 11),
+                inspect_due: date(14, 11),
+                inspect_days_left: -3,
                 reasons: vec![],
                 uk_status: uk,
                 citizen_status: citizen,

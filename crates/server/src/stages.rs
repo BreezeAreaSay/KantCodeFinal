@@ -14,7 +14,8 @@
 
 use deadpool_postgres::GenericClient;
 
-use crate::app::ACTIVE_PRESCRIPTION;
+use crate::app::{ACTIVE_PRESCRIPTION, App};
+use crate::recompute::recompute;
 use crate::db;
 use crate::error::ApiResult;
 
@@ -26,6 +27,15 @@ pub async fn ensure_column(db: &impl GenericClient) -> ApiResult<()> {
     db.batch_execute(include_str!("../../../db/stages.sql")).await?;
     // столбцы цепочки «КНМ → предписание → проверка» нужны тем же базам, что загружены раньше
     db.batch_execute(include_str!("../../../db/chain.sql")).await?;
+    Ok(())
+}
+
+/// Все открытые обращения к администратору и пересчёт баллов (без срока проверки инспектору): порядок по приоритету,
+/// от которого зависят расстановка и демо, тогда не зависит от прежней расстановки.
+pub async fn reset(db: &impl GenericClient, app: &App) -> ApiResult<()> {
+    let today = db::today_of(db).await?;
+    db::exec(db, "update appeals set stage = 'admin' where is_open and stage <> 'admin'", &[]).await?;
+    recompute(db, app, None, today).await?;
     Ok(())
 }
 
@@ -67,15 +77,20 @@ fn kept(rows: &[Row]) -> Vec<i64> {
 }
 
 /// Расставляет открытые обращения по этапам. Без `force` ничего не делает, если у инспекторов уже есть обращения:
-/// раздача разовая и не должна возвращать то, что администратор уже передал. С `force` начинает заново. Без `apply`
-/// только считает. `None` — раздача уже сделана.
-pub async fn distribute(db: &impl GenericClient, apply: bool, force: bool) -> ApiResult<Option<Staged>> {
+/// раздача разовая и не должна возвращать то, что администратор уже передал. С `force` начинает заново. Пишет в базу
+/// и пересчитывает состояние: у обращения на этапе администратора нет срока проверки инспектору, поэтому его балл
+/// зависит от этапа. Для пробного запуска вызывающий не фиксирует транзакцию. `None` — раздача уже сделана.
+pub async fn distribute(db: &impl GenericClient, app: &App, force: bool) -> ApiResult<Option<Staged>> {
     ensure_column(db).await?;
     if !force {
         let done = db::one(db, "select count(*) as n from appeals where is_open and stage = 'inspector'", &[]).await?;
         if done.try_get::<_, i64>("n")? > 0 {
             return Ok(None);
         }
+    }
+    let today = db::today_of(db).await?;
+    if force {
+        reset(db, app).await?;
     }
     let active = ACTIVE_PRESCRIPTION.as_slice();
     let rows = db::rows(
@@ -98,11 +113,10 @@ pub async fn distribute(db: &impl GenericClient, apply: bool, force: bool) -> Ap
     let kept = kept(&rows);
     let acted: Vec<i64> = rows.iter().filter(|r| r.acted).map(|r| r.id).collect();
     let staged = Staged { open: rows.len(), with_actions: acted.len(), kept: kept.len(), admin: rows.len() - acted.len() - kept.len() };
-    if apply {
-        db::exec(db, "update appeals set stage = 'admin' where is_open and stage <> 'admin'", &[]).await?;
-        let to_inspector: Vec<i64> = acted.into_iter().chain(kept).collect();
-        db::exec(db, "update appeals set stage = 'inspector' where id = any($1)", &[&to_inspector]).await?;
-    }
+    let to_inspector: Vec<i64> = acted.into_iter().chain(kept).collect();
+    db::exec(db, "update appeals set stage = 'inspector' where id = any($1)", &[&to_inspector]).await?;
+    // у переданных инспектору появляется срок проверки: пересчитываем их приоритет
+    recompute(db, app, None, today).await?;
     Ok(Some(staged))
 }
 

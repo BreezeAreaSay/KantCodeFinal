@@ -50,16 +50,21 @@ async fn put(
     Ok(())
 }
 
+/// Добавлены ли уже основные демо-действия (цепочки КНМ и предписаний не в счёт: их отдельная проверка).
+pub async fn already(db: &impl GenericClient) -> Result<bool, String> {
+    let n: i64 = db::one(db, "select count(*) as n from events where payload->>'demo' = 'true' and payload->>'demo_chain' is null", &[])
+        .await
+        .map_err(|e| e.detail)?
+        .try_get("n")
+        .map_err(|e| e.to_string())?;
+    Ok(n > 0)
+}
+
 /// `None` — демо-действия уже добавлены: повторный запуск ничего не меняет.
 pub async fn seed(db: &impl GenericClient, app: &App) -> Result<Option<Done>, String> {
     let failed = |e: crate::error::ApiError| e.detail;
     let today = db::today_of(db).await.map_err(failed)?;
-    let already: i64 = db::one(db, "select count(*) as n from events where payload->>'demo' = 'true' and payload->>'demo_chain' is null", &[])
-        .await
-        .map_err(failed)?
-        .try_get("n")
-        .map_err(|e| e.to_string())?;
-    if already > 0 {
+    if already(db).await? {
         return Ok(None);
     }
 

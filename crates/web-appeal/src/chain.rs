@@ -148,7 +148,7 @@ mod tests {
     fn appeal(events: Vec<AppealEvent>) -> AppealDetail {
         let json = json!({
             "id": 1, "received": "2026-10-20", "source": "ПОС", "subject": null, "topic": null, "address": null, "apartment": null,
-            "applicant": null, "description": "", "answer": null, "is_open": true, "assignee": 1,
+            "applicant": null, "description": "", "answer": null, "is_open": true, "assignee": 1, "stage": "inspector",
             "problem": {"code": "x", "label": "x", "severity": 1, "norm_days": null, "norm_text": "", "norm_verified": true,
                         "norm_source": "", "apartment": false, "matched_by": "тема", "matched_fragment": "", "determined_by": null, "about": null},
             "state": null, "hints": [], "events": [], "house": null, "house_timeline": [], "related_open": [], "next_step": null

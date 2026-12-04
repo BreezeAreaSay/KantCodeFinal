@@ -64,6 +64,9 @@ create table if not exists appeal_state (
     uk_status text not null default 'нет запроса',
     citizen_status text not null default 'нет ответа',
     uk_due date, knm_date date,
+    -- срок инспектора: к этой дате нужно организовать контрольное мероприятие; пусто только у строк,
+    -- посчитанных до появления срока (сервер при запуске добавляет колонку и досчитывает открытые обращения)
+    inspect_due date,
     -- цепочка «КНМ → предписание → проверка»: см. db/chain.sql
     chain_status text not null default 'нет',
     presc_number text, presc_deadline date, presc_check date

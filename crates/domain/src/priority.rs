@@ -36,6 +36,9 @@ pub struct ScoreContext {
     #[serde(deserialize_with = "null_as_default")]
     pub repeat_applicant: bool,
     pub prescription: Option<Prescription>,
+    /// Контрольное мероприятие уже назначено: срок проверки выполнен и в приоритете не участвует.
+    #[serde(deserialize_with = "null_as_default")]
+    pub inspection_planned: bool,
     /// Рейтинг управляющей компании, 0–100.
     pub uk_rating: Option<i32>,
     /// Поправка инспектора к баллу.
@@ -43,7 +46,7 @@ pub struct ScoreContext {
     pub manual: i32,
 }
 
-/// Одна причина приоритета. `code`: severity, season, perishable, norm, reply, others, prescription,
+/// Одна причина приоритета. `code`: severity, season, perishable, norm, reply, inspect, others, prescription,
 /// repeat, rating, manual.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reason {
@@ -60,6 +63,10 @@ pub struct Score {
     pub severity_label: String,
     /// Дней до срока ответа заявителю; отрицательное — срок вышел.
     pub days_left: i32,
+    /// Срок инспектора: к этой дате нужно организовать контрольное мероприятие, см. [`ProblemTypes::inspect_due`].
+    pub inspect_due: NaiveDate,
+    /// Дней до срока инспектора; отрицательное — срок вышел.
+    pub inspect_days_left: i32,
     pub age_days: i32,
     /// На сколько дней просрочен норматив устранения; `None` — не просрочен или норматива нет.
     pub norm_overdue_days: Option<i32>,
@@ -219,6 +226,32 @@ pub fn score(
         );
     }
 
+    // 3а. срок инспектора: к нему нужно организовать контрольное мероприятие; назначено — срок выполнен
+    let inspect_due = types.inspect_due(problem, appeal_date);
+    let inspect_left = (inspect_due - today).num_days();
+    if !ctx.inspection_planned {
+        if inspect_left < 0 {
+            add(
+                "inspect",
+                format!("Срок проверки вышел {} дн. назад", -inspect_left),
+                w.inspect_overdue.into(),
+            );
+        } else if inspect_left <= 3 {
+            let text = if inspect_left == 0 {
+                "Срок проверки истекает сегодня".to_string()
+            } else {
+                format!("Срок проверки через {inspect_left} дн.")
+            };
+            add("inspect", text, w.inspect_3_days.into());
+        } else if inspect_left <= 7 {
+            add(
+                "inspect",
+                format!("Срок проверки через {inspect_left} дн."),
+                w.inspect_7_days.into(),
+            );
+        }
+    }
+
     // 4. история дома
     let others = i64::from(ctx.other_applicants);
     if others != 0 {
@@ -278,6 +311,8 @@ pub fn score(
         severity,
         severity_label: severity_label.to_string(),
         days_left: clamp(days_left),
+        inspect_due,
+        inspect_days_left: clamp(inspect_left),
         age_days: clamp(age),
         norm_overdue_days: norm_overdue.filter(|&d| d > 0).map(clamp),
         reasons,

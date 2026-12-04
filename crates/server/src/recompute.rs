@@ -195,7 +195,7 @@ pub async fn recompute(
     appeal_ids: Option<&[i64]>,
     today: NaiveDate,
 ) -> ApiResult<i64> {
-    const APPEALS: &str = "select a.id, a.received, a.subsubject, a.problem_code, a.house_id, a.applicant, c.rating_score
+    const APPEALS: &str = "select a.id, a.received, a.subsubject, a.problem_code, a.house_id, a.applicant, a.stage, c.rating_score
         from appeals a left join houses h on h.id = a.house_id left join companies c on c.inn = h.uk_inn
         where ";
     let rows = match appeal_ids {
@@ -280,7 +280,11 @@ pub async fn recompute(
         Vec::with_capacity(n),
         Vec::with_capacity(n),
     );
-    let (mut uk_dues, mut knm_dates) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    let (mut uk_dues, mut knm_dates, mut inspect_dues) = (
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+        Vec::with_capacity(n),
+    );
     let mut chains: Vec<&str> = Vec::with_capacity(n);
     let mut presc_numbers: Vec<Option<String>> = Vec::with_capacity(n);
     let (mut presc_deadlines, mut presc_checks) = (Vec::with_capacity(n), Vec::with_capacity(n));
@@ -316,6 +320,10 @@ pub async fn recompute(
                 .unwrap_or(i32::MAX),
             repeat_applicant: repeat.contains(id),
             prescription,
+            // проверка назначена — срок инспектора выполнен и приоритет не поднимает; у обращения на этапе
+            // администратора срока проверки инспектору нет, пока его не передали
+            // проверка назначена или уже проведена (цепочка началась): срок «организовать проверку» выполнен
+            inspection_planned: t.knm_date.is_some() || t.chain != ChainStatus::NoChain || r.try_get::<_, &str>("stage")? == "admin",
             uk_rating: r.try_get("rating_score")?,
             manual: t.manual.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
         };
@@ -328,6 +336,7 @@ pub async fn recompute(
         citizen_statuses.push(t.citizen_status);
         uk_dues.push(t.uk_due);
         knm_dates.push(t.knm_date);
+        inspect_dues.push(s.inspect_due);
         chains.push(t.chain.as_str());
         presc_numbers.push(t.presc_number);
         presc_deadlines.push(t.presc_deadline);
@@ -336,21 +345,22 @@ pub async fn recompute(
     // одна команда на все строки; порядок строк тот же, в каком их отдал первый запрос
     db::exec(
         db,
-        "insert into appeal_state (appeal_id, as_of, score, severity, days_left, reasons, uk_status, citizen_status, uk_due, knm_date,
+        "insert into appeal_state (appeal_id, as_of, score, severity, days_left, reasons, uk_status, citizen_status, uk_due, knm_date, inspect_due,
                                    chain_status, presc_number, presc_deadline, presc_check)
-           select t.appeal_id, $2::date, t.score, t.severity, t.days_left, t.reasons, t.uk_status, t.citizen_status, t.uk_due, t.knm_date,
+           select t.appeal_id, $2::date, t.score, t.severity, t.days_left, t.reasons, t.uk_status, t.citizen_status, t.uk_due, t.knm_date, t.inspect_due,
                   t.chain_status, t.presc_number, t.presc_deadline, t.presc_check
-           from unnest($1::bigint[], $3::int[], $4::int[], $5::int[], $6::jsonb[], $7::text[], $8::text[], $9::date[], $10::date[],
-                       $11::text[], $12::text[], $13::date[], $14::date[])
-                with ordinality as t (appeal_id, score, severity, days_left, reasons, uk_status, citizen_status, uk_due, knm_date,
+           from unnest($1::bigint[], $3::int[], $4::int[], $5::int[], $6::jsonb[], $7::text[], $8::text[], $9::date[], $10::date[], $11::date[],
+                       $12::text[], $13::text[], $14::date[], $15::date[])
+                with ordinality as t (appeal_id, score, severity, days_left, reasons, uk_status, citizen_status, uk_due, knm_date, inspect_due,
                                       chain_status, presc_number, presc_deadline, presc_check, n)
            order by t.n
            on conflict (appeal_id) do update set as_of = excluded.as_of, score = excluded.score, severity = excluded.severity,
              days_left = excluded.days_left, reasons = excluded.reasons, uk_status = excluded.uk_status,
              citizen_status = excluded.citizen_status, uk_due = excluded.uk_due, knm_date = excluded.knm_date,
+             inspect_due = excluded.inspect_due,
              chain_status = excluded.chain_status, presc_number = excluded.presc_number,
              presc_deadline = excluded.presc_deadline, presc_check = excluded.presc_check",
-        &[&ids, &today, &scores, &severities, &days_left, &reasons, &uk_statuses, &citizen_statuses, &uk_dues, &knm_dates,
+        &[&ids, &today, &scores, &severities, &days_left, &reasons, &uk_statuses, &citizen_statuses, &uk_dues, &knm_dates, &inspect_dues,
           &chains, &presc_numbers, &presc_deadlines, &presc_checks],
     )
     .await?;

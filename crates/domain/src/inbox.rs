@@ -1,10 +1,10 @@
 //! «Входящие» администратора: в какой колонке лежит обращение и можно ли закрыть его как «устранено».
 //!
 //! Путь обращения: поступило → администратор пишет запрос в УК и в администрацию муниципалитета (срок ответа —
-//! три рабочих дня) → получен ответ с доказательствами (фото или акт) → устранено: ответ гражданину и закрытие /
+//! три рабочих дня по производственному календарю) → получен ответ с доказательствами (фото или акт) → устранено: ответ гражданину и закрытие /
 //! не устранено или ответа нет: передать инспектору округа. Этап берётся из журнала действий, отдельно не хранится.
 
-use chrono::{Datelike, NaiveDate};
+use chrono::NaiveDate;
 
 use crate::districts;
 use crate::letters::{MINISTRY, fmt_date};
@@ -135,17 +135,19 @@ impl Journal {
 }
 
 /// Сколько рабочих дней от `from` до `to`: `to` позже — положительно, раньше — отрицательно, тот же день — ноль.
-/// Суббота и воскресенье не считаются, как в [`crate::letters::add_workdays`].
+/// Считается по тому же производственному календарю, что и срок ответа ([`crate::letters::add_workdays`]): выходные,
+/// праздники и перенесённые дни не в счёт, рабочие субботы в счёт.
 pub fn workdays_between(from: NaiveDate, to: NaiveDate) -> i64 {
     if to < from {
         return -workdays_between(to, from);
     }
+    let calendar = crate::calendar::current();
     let mut n = 0;
     let mut d = from;
     while d < to {
         let Some(next) = d.succ_opt() else { break };
         d = next;
-        if d.weekday().num_days_from_monday() < 5 {
+        if calendar.is_workday(d) {
             n += 1;
         }
     }
@@ -228,6 +230,8 @@ mod tests {
         assert_eq!(workdays_between(day("2026-11-16"), day("2026-11-19")), 3);
         assert_eq!(workdays_between(day("2026-11-19"), day("2026-11-16")), -3);
         assert_eq!(workdays_between(day("2026-11-21"), day("2026-11-22")), 0);
+        // 4 ноября — праздник: от вторника 3 ноября до четверга 5 ноября один рабочий день
+        assert_eq!(workdays_between(day("2026-11-03"), day("2026-11-05")), 1);
     }
 
     #[test]

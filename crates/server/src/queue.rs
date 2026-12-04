@@ -23,7 +23,7 @@ use crate::params::{Query, inspector_id};
 pub const QUEUE_SQL: &str = "
 select a.id, a.received, a.source, a.subsubject, a.address, a.house_id, a.assignee, a.problem_code,
        left(a.description, 400) as description, h.territory, h.uk_inn, c.name as uk_name,
-       s.score, s.severity, s.days_left, s.reasons, s.uk_status, s.citizen_status, s.uk_due, s.knm_date,
+       s.as_of, s.score, s.severity, s.days_left, s.reasons, s.uk_status, s.citizen_status, s.uk_due, s.knm_date, s.inspect_due,
        s.chain_status, s.presc_number, s.presc_deadline, s.presc_check
 from appeal_state s
 join appeals a on a.id = s.appeal_id
@@ -45,6 +45,8 @@ struct Raw {
     territory: Option<String>,
     uk_inn: Option<String>,
     uk_name: Option<String>,
+    /// День, на который посчитано состояние: от него отсчитаны `days_left` и `inspect_days_left`.
+    as_of: NaiveDate,
     score: i32,
     severity: i32,
     days_left: i32,
@@ -53,6 +55,8 @@ struct Raw {
     citizen_status: String,
     uk_due: Option<NaiveDate>,
     knm_date: Option<NaiveDate>,
+    /// Срок инспектора; пусто у строк, посчитанных до его появления.
+    inspect_due: Option<NaiveDate>,
     chain_status: String,
     presc_number: Option<String>,
     presc_deadline: Option<NaiveDate>,
@@ -74,6 +78,7 @@ impl Raw {
             territory: r.try_get("territory")?,
             uk_inn: r.try_get("uk_inn")?,
             uk_name: r.try_get("uk_name")?,
+            as_of: r.try_get("as_of")?,
             score: r.try_get("score")?,
             severity: r.try_get("severity")?,
             days_left: r.try_get("days_left")?,
@@ -82,6 +87,7 @@ impl Raw {
             citizen_status: r.try_get("citizen_status")?,
             uk_due: r.try_get("uk_due")?,
             knm_date: r.try_get("knm_date")?,
+            inspect_due: r.try_get("inspect_due")?,
             chain_status: r.try_get("chain_status")?,
             presc_number: r.try_get("presc_number")?,
             presc_deadline: r.try_get("presc_deadline")?,
@@ -192,6 +198,12 @@ pub async fn queue_rows(
                 brief = chain;
             }
             let (severity, severity_label) = app.severity(r.severity)?;
+            let inspect_due = app.inspect_due(
+                r.inspect_due,
+                r.received,
+                r.problem_code.as_deref(),
+                r.subsubject.as_deref(),
+            );
             Ok(QueueItem {
                 id: r.id,
                 received: r.received,
@@ -210,6 +222,8 @@ pub async fn queue_rows(
                 severity_label,
                 days_left: r.days_left,
                 reply_due: app.reply_due(r.received),
+                inspect_due,
+                inspect_days_left: (inspect_due - r.as_of).num_days() as i32,
                 reasons: r.reasons,
                 uk_status: app::uk_status(&r.uk_status)?,
                 citizen_status: app::citizen_status(&r.citizen_status)?,

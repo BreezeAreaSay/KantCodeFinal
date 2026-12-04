@@ -7,7 +7,8 @@ use deadpool_postgres::GenericClient;
 use inspector_domain::MatchedBy;
 use inspector_domain::steps::{self, Chain, Related, StepState, ddmm};
 use inspector_dto::{
-    AppealDetail, AppealEvent, AppealProblem, AppealState, ChainStatus, CitizenAnswerKind, CitizenStatus, DraftKind, EventType,
+    AppealDetail, AppealEvent, AppealStage, AppealProblem, AppealState, ChainStatus, CitizenAnswerKind, CitizenStatus, DraftKind,
+    EventType,
     Hint, HintSuggest, NextStep, ProblemRef, Reason, RelatedAppeal, Severity,
 };
 use tokio_postgres::types::Json as PgJson;
@@ -92,7 +93,7 @@ pub async fn appeal_detail(
     let Some(a) = db::opt(
         db,
         "select id, source, received, subject, subsubject, house_id, address, applicant, description, answer, apartment,
-                problem_code, problem_by, problem_about, is_open, assignee
+                problem_code, problem_by, problem_about, is_open, assignee, stage
            from appeals where id = $1",
         &[&appeal_id],
     )
@@ -103,7 +104,8 @@ pub async fn appeal_detail(
     let today = db::today_of(db).await?;
     let s = db::opt(
         db,
-        "select score, severity, days_left, reasons, uk_status, citizen_status, uk_due, knm_date, chain_status, presc_number, presc_deadline, presc_check
+        "select as_of, score, severity, days_left, reasons, uk_status, citizen_status, uk_due, knm_date, inspect_due,
+                chain_status, presc_number, presc_deadline, presc_check
            from appeal_state where appeal_id = $1",
         &[&appeal_id],
     )
@@ -136,12 +138,21 @@ pub async fn appeal_detail(
     let state = s
         .map(|s| {
             let (severity, severity_label) = app.severity(s.try_get("severity")?)?;
+            let as_of: NaiveDate = s.try_get("as_of")?;
+            let inspect_due = app.inspect_due(
+                s.try_get("inspect_due")?,
+                received,
+                code.as_deref(),
+                topic.as_deref(),
+            );
             Ok::<_, ApiError>(AppealState {
                 score: s.try_get("score")?,
                 severity,
                 severity_label,
                 days_left: s.try_get("days_left")?,
                 reply_due,
+                inspect_due,
+                inspect_days_left: (inspect_due - as_of).num_days() as i32,
                 reasons: s.try_get::<_, PgJson<Vec<Reason>>>("reasons")?.0,
                 uk_status: app::uk_status(s.try_get("uk_status")?)?,
                 citizen_status: app::citizen_status(s.try_get("citizen_status")?)?,
@@ -320,6 +331,7 @@ pub async fn appeal_detail(
         answer: a.try_get("answer")?,
         is_open,
         assignee: a.try_get("assignee")?,
+        stage: if a.try_get::<_, String>("stage")? == "admin" { AppealStage::Admin } else { AppealStage::Inspector },
         problem: AppealProblem {
             code: problem.code,
             label: problem.label,

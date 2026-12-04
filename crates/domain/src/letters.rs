@@ -17,16 +17,10 @@ pub(crate) fn fmt_date(d: NaiveDate) -> String {
     format!("{:02}.{:02}.{}", d.day(), d.month(), d.year())
 }
 
-/// Дата через `n` рабочих дней после `d` (суббота и воскресенье не считаются, праздники не учитываются).
-pub fn add_workdays(mut d: NaiveDate, mut n: i32) -> NaiveDate {
-    while n > 0 {
-        let Some(next) = d.succ_opt() else { break };
-        d = next;
-        if d.weekday().num_days_from_monday() < 5 {
-            n -= 1;
-        }
-    }
-    d
+/// Дата через `n` рабочих дней после `d` по производственному календарю (config/holidays.json): суббота и воскресенье,
+/// праздники и перенесённые выходные не считаются, рабочие субботы по переносу считаются. День `d` не входит в счёт.
+pub fn add_workdays(d: NaiveDate, n: i32) -> NaiveDate {
+    crate::calendar::current().add_workdays(d, n)
 }
 
 /// Управляющая компания как адресат письма.
