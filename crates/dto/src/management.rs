@@ -188,6 +188,27 @@ pub struct InspectorPrescription {
     pub status: Option<String>,
     /// Предписание выдумано для показа: настоящих данных о предписаниях у нас нет.
     pub demo: bool,
+    /// Обращение, из которого выдано предписание.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appeal_id: Option<AppealId>,
+    /// Когда выдано.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issued: Option<NaiveDate>,
+}
+
+/// Итог контрольного мероприятия, отмеченный инспектором.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InspectorKnmResult {
+    /// Обращение, по которому проведено.
+    pub appeal_id: AppealId,
+    /// День проведения.
+    pub date: NaiveDate,
+    /// Нарушение выявлено.
+    pub violation: bool,
+    /// Адрес.
+    pub address: Option<String>,
+    /// Тип проблемы.
+    pub problem: String,
 }
 
 /// Плановое контрольное мероприятие инспектора.
@@ -214,4 +235,10 @@ pub struct InspectorDetail {
     pub prescriptions: Vec<InspectorPrescription>,
     /// Плановые контрольные мероприятия по дате, начиная с сегодняшней.
     pub knm: Vec<InspectorKnm>,
+    /// Предписания, выданные за последние 7 дней, от новых к старым.
+    #[serde(default)]
+    pub issued_week: Vec<InspectorPrescription>,
+    /// Итоги контрольных мероприятий за последние 7 дней, от новых к старым.
+    #[serde(default)]
+    pub knm_results_week: Vec<InspectorKnmResult>,
 }

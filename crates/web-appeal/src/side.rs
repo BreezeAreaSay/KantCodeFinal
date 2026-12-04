@@ -103,13 +103,14 @@ fn Related(appeal: Appeal) -> impl IntoView {
 #[component]
 fn Hints(appeal: Appeal) -> impl IntoView {
     let card = use_card();
+    let demo_prescription = appeal.house.as_ref().is_some_and(|h| h.active_prescriptions.iter().any(|p| p.is_demo));
     appeal
         .hints
         .iter()
         // об отсутствии УК говорит карточка «Управляющая компания» ниже — второй раз не повторяем
         .filter(|h| h.code != "no_uk")
         .map(|h| {
-            let demo = (h.code == "prescription_same").then(|| view! { " "<DemoTag/> });
+            let demo = (h.code == "prescription_same" && demo_prescription).then(|| view! { " "<DemoTag/> });
             let button = h.suggest.as_ref().map(|s| {
                 let (label, request) = match s.draft {
                     DraftKind::UkRequest => ("Подготовить запрос в УК", LetterRequest::uk_request()),
@@ -235,10 +236,10 @@ fn House(appeal: Appeal) -> impl IntoView {
             .map(|t| {
                 let what = t.title.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| t.text.clone());
                 let date = t.date.map(format::date_short).unwrap_or_default();
-                // предписания в прототипе выдуманы: пометка стоит у каждого
-                let demo = (t.kind == TimelineKind::Prescription).then(|| view! { " "<DemoTag/> });
+                // выдуманные для показа предписания помечены «демо»
+                let demo = (t.demo == Some(true)).then(|| view! { " "<DemoTag/> });
                 let what = match t.appeal_id {
-                    Some(id) => view! { <A href=routes::appeal(id)>{what}</A> }.into_any(),
+                    Some(id) => view! { <A href=routes::appeal(id)>{what}</A>{demo} }.into_any(),
                     None => view! { <span>{what}{demo}</span> }.into_any(),
                 };
                 view! { <li><time>{date}</time>{what}</li> }

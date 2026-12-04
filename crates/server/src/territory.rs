@@ -225,7 +225,7 @@ pub async fn rebalance_open(db: &impl GenericClient, app: &App, today: NaiveDate
     let rows = db::rows(
         db,
         &format!(
-            "select a.id, a.house_id, a.assignee, coalesce(s.knm_date is not null, false) as fixed, {LOCATE_COLUMNS}
+            "select a.id, a.house_id, a.assignee, coalesce(s.knm_date is not null or s.chain_status in ('нужно предписание', 'предписание действует', 'не исполнено'), false) as fixed, {LOCATE_COLUMNS}
                from appeals a left join houses h on h.id = a.house_id left join appeal_state s on s.appeal_id = a.id
               where a.is_open order by a.id"
         ),

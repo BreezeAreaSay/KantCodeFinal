@@ -32,7 +32,7 @@ pub async fn visits_of(
     // специалиста № 0 нет: такой номер, как и пустой, значит «все»
     let inspector = inspector.filter(|&i| i != 0);
     let mut points = Vec::new();
-    const CHECKS: &str = "select p.id, p.violation_type, p.is_demo, p.inspector, h.id as house_id, h.address, h.lat, h.lon from prescriptions p join houses h on h.id = p.house_id
+    const CHECKS: &str = "select p.id, p.violation_type, p.is_demo, p.inspector, p.appeal_id, h.id as house_id, h.address, h.lat, h.lon from prescriptions p join houses h on h.id = p.house_id
         where p.check_date = $1 and p.status in ('действует', 'срок истёк, проверка не проведена') ";
     let checks = match &inspector {
         Some(i) => db::rows(db, &format!("{CHECKS}and p.inspector = $2"), &[&day, i]).await?,
@@ -43,7 +43,7 @@ pub async fn visits_of(
             kind: VisitKind::PrescriptionCheck,
             title: r.try_get("violation_type")?,
             prescription_id: Some(r.try_get("id")?),
-            appeal_id: None,
+            appeal_id: r.try_get("appeal_id")?,
             house_id: r.try_get("house_id")?,
             address: r.try_get("address")?,
             lat: r.try_get("lat")?,

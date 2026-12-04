@@ -104,6 +104,9 @@ pub fn event_title(kind: EventType) -> &'static str {
         EventType::OmsuRequestSent => "Запрос в администрацию отправлен",
         EventType::AnswerReceived => "Ответ на запрос получен",
         EventType::HandedOver => "Передано инспектору",
+        EventType::KnmDone => "Итог контрольного мероприятия",
+        EventType::PrescriptionIssued => "Выдано предписание",
+        EventType::PrescriptionChecked => "Проверка исполнения предписания",
     }
 }
 

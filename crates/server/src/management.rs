@@ -2,7 +2,7 @@ use axum::{Json, extract::{Path, Query, State}};
 use inspector_dto::{
     DepartmentAppeal, DepartmentAppeals, DepartmentMap, DepartmentPoint, DepartmentRow, DepartmentStats, DepartmentSummary,
     DistrictInspector, DistrictStat, DistrictsResponse, InspectorAppeal, InspectorDetail, InspectorId, InspectorKnm,
-    InspectorPrescription,
+    InspectorKnmResult, InspectorPrescription,
 };
 use serde::Deserialize;
 use std::cmp::Reverse;
@@ -255,22 +255,37 @@ pub async fn inspector(State(app): State<AppState>, Path(id): Path<String>) -> A
     .collect::<ApiResult<Vec<_>>>()?;
     let prescriptions = db::rows(
         &db,
-        "select p.id, p.number, p.house_id, h.address, p.violation_type, p.deadline_date, p.check_date, p.status, p.is_demo
-           from prescriptions p left join houses h on h.id = p.house_id
-          where p.inspector = $1 and p.status = any($2) order by p.deadline_date nulls last, p.id",
+        &format!("{PRESCRIPTIONS} where p.inspector = $1 and p.status = any($2) order by p.deadline_date nulls last, p.id"),
         &[&id, &ACTIVE_PRESCRIPTION.as_slice()],
     ).await?
     .iter()
-    .map(|r| Ok(InspectorPrescription {
-        id: r.try_get("id")?,
-        number: r.try_get("number")?,
-        house_id: r.try_get("house_id")?,
+    .map(prescription_row)
+    .collect::<ApiResult<Vec<_>>>()?;
+    // выданные за неделю: включая уже закрытые («исполнено», «не исполнено»); демо-записи не в счёт — их «выдал» загрузчик
+    let issued_week = db::rows(
+        &db,
+        &format!("{PRESCRIPTIONS} where p.inspector = $1 and not p.is_demo and p.issued_date > $2::date - 7 and p.issued_date <= $2 order by p.issued_date desc, p.id desc"),
+        &[&id, &today],
+    ).await?
+    .iter()
+    .map(prescription_row)
+    .collect::<ApiResult<Vec<_>>>()?;
+    let knm_results_week = db::rows(
+        &db,
+        "select e.appeal_id, (e.payload->>'date')::date as day, coalesce((e.payload->>'violation')::boolean, false) as violation,
+                a.address, a.problem_code, a.subsubject
+           from events e join appeals a on a.id = e.appeal_id
+          where e.type = 'knm_done' and e.author = $1 and (e.payload->>'date')::date > $2::date - 7 and (e.payload->>'date')::date <= $2
+          order by day desc, e.id desc",
+        &[&id, &today],
+    ).await?
+    .iter()
+    .map(|r| Ok(InspectorKnmResult {
+        appeal_id: r.try_get("appeal_id")?,
+        date: r.try_get("day")?,
+        violation: r.try_get("violation")?,
         address: r.try_get("address")?,
-        violation: r.try_get("violation_type")?,
-        deadline: r.try_get("deadline_date")?,
-        check_date: r.try_get("check_date")?,
-        status: r.try_get("status")?,
-        demo: r.try_get("is_demo")?,
+        problem: app.problem_label(r.try_get("problem_code")?, r.try_get("subsubject")?),
     }))
     .collect::<ApiResult<Vec<_>>>()?;
     let knm = db::rows(
@@ -288,5 +303,25 @@ pub async fn inspector(State(app): State<AppState>, Path(id): Path<String>) -> A
         problem: app.problem_label(r.try_get("problem_code")?, r.try_get("subsubject")?),
     }))
     .collect::<ApiResult<Vec<_>>>()?;
-    Ok(Json(InspectorDetail { appeals, appeals_total, prescriptions, knm }))
+    Ok(Json(InspectorDetail { appeals, appeals_total, prescriptions, knm, issued_week, knm_results_week }))
+}
+
+const PRESCRIPTIONS: &str = "select p.id, p.number, p.house_id, h.address, p.violation_type, p.deadline_date, p.check_date, p.status, p.is_demo,
+        p.appeal_id, p.issued_date
+   from prescriptions p left join houses h on h.id = p.house_id";
+
+fn prescription_row(r: &tokio_postgres::Row) -> ApiResult<InspectorPrescription> {
+    Ok(InspectorPrescription {
+        id: r.try_get("id")?,
+        number: r.try_get("number")?,
+        house_id: r.try_get("house_id")?,
+        address: r.try_get("address")?,
+        violation: r.try_get("violation_type")?,
+        deadline: r.try_get("deadline_date")?,
+        check_date: r.try_get("check_date")?,
+        status: r.try_get("status")?,
+        demo: r.try_get("is_demo")?,
+        appeal_id: r.try_get("appeal_id")?,
+        issued: r.try_get("issued_date")?,
+    })
 }

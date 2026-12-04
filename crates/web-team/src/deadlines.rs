@@ -181,9 +181,12 @@ fn deadline_row(app: App, item: DeadlineItem, with_owner: bool, short: bool, bac
     } else {
         None
     };
+    let demo = item.demo == Some(true);
     let reference = match (item.appeal_id, item.prescription_id.clone()) {
-        (Some(id), _) => Some(view! { " · обращение №\u{a0}"{id} }.into_any()),
-        (None, Some(number)) => Some(view! { " · предписание "{number}<DemoTag/> }.into_any()),
+        // предписание, выданное из обращения: номер и обращение, из которого оно выдано
+        (Some(id), Some(number)) => Some(view! { " · предписание "{number}" · обращение №\u{a0}"{id} }.into_any()),
+        (Some(id), None) => Some(view! { " · обращение №\u{a0}"{id} }.into_any()),
+        (None, Some(number)) => Some(view! { " · предписание "{number}{demo.then(|| view! { <DemoTag/> })} }.into_any()),
         _ => None,
     };
     let address = match item.address.as_deref() {

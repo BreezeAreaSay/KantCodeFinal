@@ -64,7 +64,7 @@ pub async fn deadline_items(
             items.push(item(knm, DeadlineKind::Knm)?);
         }
     }
-    const PRESCRIPTIONS: &str = "select p.id, p.deadline_date, p.check_date, p.status, p.violation_type, p.inspector, p.is_demo, h.id as house_id, h.address
+    const PRESCRIPTIONS: &str = "select p.id, p.deadline_date, p.check_date, p.status, p.violation_type, p.inspector, p.is_demo, p.appeal_id, h.id as house_id, h.address
         from prescriptions p left join houses h on h.id = p.house_id
         where p.status in ('действует', 'срок истёк, проверка не проведена') ";
     let prescriptions = match &assignee {
@@ -76,7 +76,8 @@ pub async fn deadline_items(
             Ok(DeadlineItem {
                 date,
                 kind,
-                appeal_id: None,
+                // предписание, выданное из обращения, ведёт и в него
+                appeal_id: r.try_get("appeal_id")?,
                 prescription_id: Some(r.try_get("id")?),
                 house_id: r.try_get("house_id")?,
                 address: r.try_get("address")?,

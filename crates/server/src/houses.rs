@@ -56,7 +56,7 @@ pub async fn house_summary(
     .await?;
     let prescriptions = db::rows(
         db,
-        "select id, violation_type, requirement, issued_date, deadline_date, check_date, status, is_demo from prescriptions where house_id = $1 and status in ('действует', 'срок истёк, проверка не проведена') order by deadline_date, id",
+        "select id, violation_type, requirement, issued_date, deadline_date, check_date, status, is_demo, appeal_id from prescriptions where house_id = $1 and status in ('действует', 'срок истёк, проверка не проведена') order by deadline_date, id",
         &[&house_id],
     )
     .await?;
@@ -141,14 +141,34 @@ pub async fn house_summary(
                     check_date: r.try_get("check_date")?,
                     status: r.try_get("status")?,
                     is_demo: r.try_get("is_demo")?,
+                    appeal_id: r.try_get("appeal_id")?,
                 })
             })
             .collect::<ApiResult<_>>()?,
     }))
 }
 
-/// Текст действия для ленты: заметка, а если её нет — текст письма.
-fn event_text(payload: &Value) -> String {
+/// Текст действия для ленты: заметка, а если её нет — текст письма. У шагов цепочки предписания — итог словами.
+fn event_text(kind: &str, payload: &Value) -> String {
+    let yes = |key: &str| payload.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let head = match kind {
+        "knm_done" => Some(if yes("violation") { "Нарушение выявлено" } else { "Нарушений не выявлено" }.to_string()),
+        "prescription_issued" => {
+            let number = payload.get("number").and_then(Value::as_str).unwrap_or("");
+            let until = payload.get("deadline").and_then(Value::as_str).unwrap_or("");
+            Some(format!("№ {number}, срок исполнения до {until}. {}", payload.get("requirement").and_then(Value::as_str).unwrap_or("")))
+        }
+        "prescription_checked" => Some(if yes("fixed") { "Предписание исполнено, нарушение устранено" } else { "Предписание не исполнено" }.to_string()),
+        _ => None,
+    };
+    if let Some(head) = head {
+        let note = payload.get("note").and_then(Value::as_str).unwrap_or("").trim();
+        return short(&if note.is_empty() { head } else { format!("{head}. {note}") }, 220);
+    }
+    plain_event_text(payload)
+}
+
+fn plain_event_text(payload: &Value) -> String {
     let text = ["note", "body"]
         .into_iter()
         .map(|key| payload.get(key))
@@ -208,6 +228,7 @@ pub async fn house_timeline(
     .await?
     {
         let kind: String = r.try_get("type")?;
+        let kind_raw = kind.clone();
         let title = match kind.parse::<EventType>() {
             Ok(known) => event_title(known).to_string(),
             Err(_) => kind,
@@ -217,7 +238,7 @@ pub async fn house_timeline(
             kind: TimelineKind::Action,
             appeal_id: r.try_get("appeal_id")?,
             title: Some(title),
-            text: event_text(&r.try_get::<_, Value>("payload")?),
+            text: event_text(&kind_raw, &r.try_get::<_, Value>("payload")?),
             open: None,
             answer: None,
             demo: None,
@@ -256,7 +277,7 @@ pub async fn house_timeline(
     }
     for r in db::rows(
         db,
-        "select id, issued_date, deadline_date, status, violation_type, requirement, is_demo from prescriptions where house_id = $1 order by issued_date desc, id",
+        "select id, number, issued_date, deadline_date, status, violation_type, requirement, is_demo, appeal_id from prescriptions where house_id = $1 order by issued_date desc, id",
         &[&house_id],
     )
     .await?
@@ -269,10 +290,15 @@ pub async fn house_timeline(
         items.push(TimelineItem {
             date: r.try_get("issued_date")?,
             kind: TimelineKind::Prescription,
-            appeal_id: None,
+            appeal_id: r.try_get("appeal_id")?,
+            // выданному из обращения — его номер, демонстрационному — номер записи, как раньше
             title: Some(format!(
                 "Предписание {}: {}",
-                r.try_get::<_, String>("id")?,
+                if r.try_get::<_, bool>("is_demo")? {
+                    r.try_get::<_, String>("id")?
+                } else {
+                    r.try_get::<_, Option<String>>("number")?.unwrap_or(r.try_get::<_, String>("id")?)
+                },
                 text_of("violation_type")?
             )),
             text: format!(

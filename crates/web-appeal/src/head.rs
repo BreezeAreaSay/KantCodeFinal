@@ -85,15 +85,21 @@ pub(crate) fn main_action(code: NextStepCode) -> (&'static str, &'static str, Ta
         NextStepCode::CitizenAnswer => ("mail", "Открыть ответ", Target::Letter(LetterRequest::citizen_answer(None))),
         NextStepCode::ChooseUk => ("search", "Выбрать компанию", Target::Letter(LetterRequest::choose_company())),
         NextStepCode::Closed => ("circle-check", "Закрыть обращение", Target::Action(ActionKind::Close)),
+        NextStepCode::KnmDone => ("flag", "Отметить итог", Target::Action(ActionKind::KnmDone)),
+        NextStepCode::PrescriptionIssue => ("file-text", "Выдать предписание", Target::Action(ActionKind::Prescription)),
+        NextStepCode::PrescriptionCheck => ("check", "Отметить итог проверки", Target::Action(ActionKind::PrescriptionCheck)),
     }
 }
 
 /// Меню «Другое действие»: `None` — черта между группами.
-const MENU: [Option<(&str, &str, Target)>; 11] = [
+const MENU: [Option<(&str, &str, Target)>; 14] = [
     Some(("mail", "Запрос в УК", Target::Letter(LetterRequest::uk_request()))),
     Some(("file-text", "Информационное письмо", Target::Letter(LetterRequest::info_letter()))),
     Some(("check", "Отметить ответ УК", Target::Action(ActionKind::UkAnswered))),
     Some(("calendar", "Назначить проверку", Target::Action(ActionKind::Knm))),
+    Some(("flag", "Итог проверки", Target::Action(ActionKind::KnmDone))),
+    Some(("file-text", "Выдать предписание", Target::Action(ActionKind::Prescription))),
+    Some(("check", "Итог проверки исполнения", Target::Action(ActionKind::PrescriptionCheck))),
     Some(("message-square-text", "Ответ заявителю", Target::Letter(LetterRequest::citizen_answer(None)))),
     None,
     Some(("flag", "Изменить приоритет", Target::Action(ActionKind::Priority))),

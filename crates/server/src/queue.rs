@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::State;
 use chrono::NaiveDate;
 use deadpool_postgres::GenericClient;
-use inspector_domain::steps::{self, BriefRow, UK_PENDING};
+use inspector_domain::steps::{self, BriefRow, Chain, UK_PENDING};
 use inspector_domain::text::short;
 use inspector_dto::{
     Brief, BriefKind, CategoryCount, Counts, ProblemRef, QueueItem, QueueResponse, Reason, UkRef,
@@ -23,7 +23,8 @@ use crate::params::{Query, inspector_id};
 pub const QUEUE_SQL: &str = "
 select a.id, a.received, a.source, a.subsubject, a.address, a.house_id, a.assignee, a.problem_code,
        left(a.description, 400) as description, h.territory, h.uk_inn, c.name as uk_name,
-       s.score, s.severity, s.days_left, s.reasons, s.uk_status, s.citizen_status, s.uk_due, s.knm_date
+       s.score, s.severity, s.days_left, s.reasons, s.uk_status, s.citizen_status, s.uk_due, s.knm_date,
+       s.chain_status, s.presc_number, s.presc_deadline, s.presc_check
 from appeal_state s
 join appeals a on a.id = s.appeal_id
 left join houses h on h.id = a.house_id
@@ -52,6 +53,10 @@ struct Raw {
     citizen_status: String,
     uk_due: Option<NaiveDate>,
     knm_date: Option<NaiveDate>,
+    chain_status: String,
+    presc_number: Option<String>,
+    presc_deadline: Option<NaiveDate>,
+    presc_check: Option<NaiveDate>,
 }
 
 impl Raw {
@@ -77,6 +82,10 @@ impl Raw {
             citizen_status: r.try_get("citizen_status")?,
             uk_due: r.try_get("uk_due")?,
             knm_date: r.try_get("knm_date")?,
+            chain_status: r.try_get("chain_status")?,
+            presc_number: r.try_get("presc_number")?,
+            presc_deadline: r.try_get("presc_deadline")?,
+            presc_check: r.try_get("presc_check")?,
         })
     }
 
@@ -159,7 +168,7 @@ pub async fn queue_rows(
                 .iter()
                 .map(|reason| reason.text.as_str())
                 .collect();
-            let brief = steps::brief(
+            let mut brief = steps::brief(
                 &BriefRow {
                     uk_status: &r.uk_status,
                     uk_due: r.uk_due,
@@ -171,6 +180,17 @@ pub async fn queue_rows(
                 sent.get(&r.id).copied(),
                 asked,
             );
+            // назначенная проверка в строке важнее; дальше — цепочка предписания, она важнее статуса УК
+            if r.knm_date.is_none()
+                && let Some(chain) = steps::chain_brief(&Chain {
+                    status: &r.chain_status,
+                    number: r.presc_number.as_deref(),
+                    deadline: r.presc_deadline,
+                    check: r.presc_check,
+                })
+            {
+                brief = chain;
+            }
             let (severity, severity_label) = app.severity(r.severity)?;
             Ok(QueueItem {
                 id: r.id,
@@ -195,6 +215,10 @@ pub async fn queue_rows(
                 citizen_status: app::citizen_status(&r.citizen_status)?,
                 uk_due: r.uk_due,
                 knm_date: r.knm_date,
+                chain: r.chain_status.parse().map_err(|_| ApiError::internal(format!("В базе неизвестный статус цепочки: «{}»", r.chain_status)))?,
+                prescription_number: r.presc_number,
+                prescription_deadline: r.presc_deadline,
+                prescription_check: r.presc_check,
                 assignee: r.assignee,
                 uk: match (r.uk_inn, r.uk_name) {
                     (Some(inn), Some(name)) if !inn.is_empty() => Some(UkRef { inn, name }),

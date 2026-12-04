@@ -5,6 +5,7 @@
 //!
 //! - [`head`] — шапка, «следующий шаг», меню «Другое действие», плашка закрытого обращения;
 //! - [`steps`] — путь обращения из пяти шагов;
+//! - [`chain`] — цепочка «проверка → предписание → проверка исполнения» из журнала;
 //! - [`body`] — текст заявителя, причины приоритета, журнал;
 //! - [`side`] — правая колонка про дом;
 //! - [`letter`] — окно письма;
@@ -12,6 +13,7 @@
 //! - [`model`] — общие ручки карточки и мелкие помощники.
 mod actions;
 mod body;
+mod chain;
 mod head;
 mod letter;
 mod model;
@@ -129,6 +131,7 @@ fn CardView(appeal: Appeal) -> impl IntoView {
         <div class="stack detail__main">
             {editable.then(|| view! { <head::NextStep appeal=appeal.clone()/> })}
             <steps::Steps appeal=appeal.clone()/>
+            <chain::Chain appeal=appeal.clone()/>
             <body::Text appeal=appeal.clone()/>
             <body::Why appeal=appeal.clone()/>
             <body::Journal appeal=appeal.clone()/>

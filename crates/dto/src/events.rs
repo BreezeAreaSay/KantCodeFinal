@@ -36,6 +36,16 @@ wire_enum! {
         AnswerReceived = "answer_received",
         /// Администратор передал обращение инспектору. В `payload`: `inspector`, `reason` (`not_fixed` или `no_answer`).
         HandedOver = "handed_over",
+        /// Итог контрольного мероприятия. В `payload`: `violation` (есть ли нарушение), `note`, `date` (день проведения:
+        /// не раньше назначенной даты и не позже «сегодня»; без неё — «сегодня»).
+        KnmDone = "knm_done",
+        /// Выдано предписание. В `payload`: `number` (без него сервер присвоит), `requirement`, `deadline` (срок исполнения),
+        /// `check_date` (день проверки исполнения; без него — срок исполнения). Сервер заводит запись в `prescriptions`
+        /// с привязкой к обращению и дому и кладёт её номер в `prescription_id`.
+        PrescriptionIssued = "prescription_issued",
+        /// Итог проверки исполнения предписания. В `payload`: `fixed` (устранено ли), `note`, `date`; сервер сам находит
+        /// действующее предписание обращения и кладёт его номер в `prescription_id`.
+        PrescriptionChecked = "prescription_checked",
     }
 }
 

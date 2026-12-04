@@ -265,7 +265,9 @@ async fn run(args: &[String]) -> Result<(), String> {
         }
         Some("recompute") if args.len() == 1 => {
             let started = Instant::now();
-            let n = recompute_all(&app(1)?).await?;
+            let app = app(1)?;
+            ensure_stage_column(&app).await?;
+            let n = recompute_all(&app).await?;
             println!(
                 "пересчитано обращений: {n}, за {} мс",
                 started.elapsed().as_millis()
@@ -344,17 +346,30 @@ async fn run(args: &[String]) -> Result<(), String> {
             let mut client = app.pool.get().await.map_err(|e| format!("нет соединения с базой: {e}"))?;
             let tx = client.transaction().await.map_err(|e| e.to_string())?;
             stages::ensure_column(&tx).await.map_err(|e| e.detail)?;
-            let done = demo::seed(&tx, &app).await?;
-            // после демо-действий обращения с действиями инспектора переходят к нему, остальные — к администратору
-            let staged = stages::distribute(&tx, true, true).await.map_err(|e| e.detail)?;
-            let inbox = demo::seed_inbox(&tx, &app).await?;
+            // цепочки «КНМ → предписание → проверка» у Инспектора 1 и 2 берут обращения раньше основного демо, пока
+            // у инспекторов есть обращения без действий; в базе, где демо уже было, добавляются отдельно
+            let chains = demo::seed_chains(&tx, &app).await?;
+            let seeded = demo::seed(&tx, &app).await?;
+            match &seeded {
+                Some(done) => {
+                    // после демо-действий обращения с действиями инспектора переходят к нему, остальные — к администратору
+                    let staged = stages::distribute(&tx, true, true).await.map_err(|e| e.detail)?;
+                    let inbox = demo::seed_inbox(&tx, &app).await?;
+                    println!(
+                        "демо-действия добавлены: {} записей журнала у {} специалистов, закрыто обращений: {}",
+                        done.events, done.inspectors, done.closed
+                    );
+                    if let Some(s) = staged {
+                        println!("этапы: у инспектора {}, у администратора {}; записей журнала у администратора: {inbox}", s.with_actions + s.kept, s.admin);
+                    }
+                }
+                None => println!("демо-действия уже добавлены; заново — `inspector-loader load` (или deploy/install.sh --reload), затем `inspector demo`"),
+            }
             tx.commit().await.map_err(|e| e.to_string())?;
-            println!(
-                "демо-действия добавлены: {} записей журнала у {} специалистов, закрыто обращений: {}",
-                done.events, done.inspectors, done.closed
-            );
-            if let Some(s) = staged {
-                println!("этапы: у инспектора {}, у администратора {}; записей журнала у администратора: {inbox}", s.with_actions + s.kept, s.admin);
+            if chains.appeals > 0 {
+                println!("цепочки КНМ и предписаний: {} обращений, {} записей журнала", chains.appeals, chains.events);
+            } else {
+                println!("цепочки КНМ и предписаний уже добавлены или нет подходящих обращений");
             }
             Ok(())
         }

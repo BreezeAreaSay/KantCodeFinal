@@ -62,3 +62,11 @@ button.linkmore { padding: 0; border: 0; background: none; font-size: inherit; c
 /* окна коротких действий */
 .textarea--note { min-height: 76px; }
 .input--date { width: 180px; }
+
+/* цепочка проверок: проверка → предписание → проверка исполнения; цвет — только у итога, рядом всегда слова */
+.chain { gap: 12px; }
+.chain__step > div > div:first-child { font-weight: 500; }
+.chain__step--good > div > div:first-child::before,
+.chain__step--bad > div > div:first-child::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; }
+.chain__step--good > div > div:first-child::before { background: var(--good); }
+.chain__step--bad > div > div:first-child::before { background: var(--critical); }

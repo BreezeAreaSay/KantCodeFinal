@@ -5,9 +5,9 @@ use axum::extract::{Path, State};
 use chrono::NaiveDate;
 use deadpool_postgres::GenericClient;
 use inspector_domain::MatchedBy;
-use inspector_domain::steps::{self, Related, StepState, ddmm};
+use inspector_domain::steps::{self, Chain, Related, StepState, ddmm};
 use inspector_dto::{
-    AppealDetail, AppealEvent, AppealProblem, AppealState, CitizenAnswerKind, DraftKind, EventType,
+    AppealDetail, AppealEvent, AppealProblem, AppealState, ChainStatus, CitizenAnswerKind, CitizenStatus, DraftKind, EventType,
     Hint, HintSuggest, NextStep, ProblemRef, Reason, RelatedAppeal, Severity,
 };
 use tokio_postgres::types::Json as PgJson;
@@ -103,7 +103,8 @@ pub async fn appeal_detail(
     let today = db::today_of(db).await?;
     let s = db::opt(
         db,
-        "select score, severity, days_left, reasons, uk_status, citizen_status, uk_due, knm_date from appeal_state where appeal_id = $1",
+        "select score, severity, days_left, reasons, uk_status, citizen_status, uk_due, knm_date, chain_status, presc_number, presc_deadline, presc_check
+           from appeal_state where appeal_id = $1",
         &[&appeal_id],
     )
     .await?;
@@ -146,6 +147,13 @@ pub async fn appeal_detail(
                 citizen_status: app::citizen_status(s.try_get("citizen_status")?)?,
                 uk_due: s.try_get("uk_due")?,
                 knm_date: s.try_get("knm_date")?,
+                chain: {
+                    let raw: String = s.try_get("chain_status")?;
+                    raw.parse().map_err(|_| ApiError::internal(format!("В базе неизвестный статус цепочки: «{raw}»")))?
+                },
+                prescription_number: s.try_get("presc_number")?,
+                prescription_deadline: s.try_get("presc_deadline")?,
+                prescription_check: s.try_get("presc_check")?,
             })
         })
         .transpose()?;
@@ -193,9 +201,11 @@ pub async fn appeal_detail(
         }
     }
     if let Some(house) = &house {
+        // предписание, выданное из этого же обращения, — не «чужое»: о нём говорит цепочка проверок
         let same = house
             .active_prescriptions
             .iter()
+            .filter(|p| p.appeal_id != Some(appeal_id))
             .find(|p| Some(p.violation_type.as_str()) == topic.as_deref());
         if let Some(p) = same {
             hints.push(hint(
@@ -224,6 +234,25 @@ pub async fn appeal_detail(
             ));
         }
     }
+    // заявителя стоит известить о предписании, пока оно действует: готовый ответ — одной кнопкой
+    // …пока ему не сообщили: после последнего предписания уже есть ответ заявителю
+    let told = {
+        let kinds: Vec<String> = events.iter().filter_map(|e| e.try_get::<_, String>("type").ok()).collect();
+        let last = kinds.iter().rposition(|k| k == "prescription_issued");
+        last.is_some_and(|at| kinds[at..].iter().any(|k| k == "citizen_answered"))
+    };
+    if let (true, Some(state)) = (is_open, &state)
+        && state.chain == ChainStatus::Active
+        && state.citizen_status != CitizenStatus::Final
+        && !told
+    {
+        let until = state.prescription_deadline.map(|d| format!(" со сроком до {}", ddmmyyyy(d))).unwrap_or_default();
+        hints.push(hint(
+            "prescription_issued",
+            format!("Выдано предписание{until}. Заявителю можно сообщить об этом: шаблон ответа готов."),
+            Some(CitizenAnswerKind::PrescriptionIssued),
+        ));
+    }
     if problem.norm_days.is_some() && !problem.norm_verified {
         hints.push(hint(
             "norm_unverified",
@@ -234,20 +263,38 @@ pub async fn appeal_detail(
 
     let next_step = match (is_open, &state) {
         (true, Some(state)) => {
-            let step = steps::next_step(
-                &StepState {
-                    uk_status: state.uk_status.as_str(),
-                    citizen_status: state.citizen_status.as_str(),
-                    uk_due: state.uk_due,
-                    knm_date: state.knm_date,
-                },
-                house
-                    .as_ref()
-                    .and_then(|h| h.uk.as_ref())
-                    .map(|uk| uk.name.as_str()),
-                &related_brief,
-                reply_due,
-            );
+            // итог заявителю — отдельная строка: пока ему не ответили окончательно, цепочка ведёт инспектора шаг за шагом
+            let by_chain = (state.citizen_status != CitizenStatus::Final)
+                .then(|| {
+                    steps::chain_step(
+                        &Chain {
+                            status: state.chain.as_str(),
+                            number: state.prescription_number.as_deref(),
+                            deadline: state.prescription_deadline,
+                            check: state.prescription_check,
+                        },
+                        state.knm_date,
+                        today,
+                        reply_due,
+                    )
+                })
+                .flatten();
+            let step = by_chain.unwrap_or_else(|| {
+                steps::next_step(
+                    &StepState {
+                        uk_status: state.uk_status.as_str(),
+                        citizen_status: state.citizen_status.as_str(),
+                        uk_due: state.uk_due,
+                        knm_date: state.knm_date,
+                    },
+                    house
+                        .as_ref()
+                        .and_then(|h| h.uk.as_ref())
+                        .map(|uk| uk.name.as_str()),
+                    &related_brief,
+                    reply_due,
+                )
+            });
             Some(NextStep {
                 code: step
                     .code
