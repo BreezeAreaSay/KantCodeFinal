@@ -488,35 +488,12 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, 0.5); }
   .app--workspace .rail { transition: none; }
 }
 
+/* Раскладка узкого экрана (нижняя полоса вкладок, очередь и карточка по очереди) — в responsive.css.
+   Здесь только кнопка «назад» в верхней строке: она есть на экранах, открытых по ссылке с возвратом. */
 @media (max-width: 900px) {
-  .app--workspace { display: block; --topbar: 56px; }
-  .app--workspace .rail {
-    display: none;
-    position: fixed;
-    inset: 0 auto 0 0;
-    width: min(280px, calc(100vw - 56px));
-    box-shadow: var(--shadow-pop);
-  }
-  .app--workspace .rail--open { display: flex; }
-  .rail-backdrop { display: block; position: fixed; inset: 0; z-index: 6; background: rgba(0, 0, 0, .45); }
-  .app--workspace .rail__item { min-height: 44px; }
-  .rail-toggle, .rail-close { display: inline-grid; flex: none; }
-  .rail-close { width: 44px; height: 44px; margin-left: auto; }
-  .app--workspace .topbar { gap: 6px; padding-inline: 10px; }
-  .app--workspace .topbar .crumbs > :not(:last-child) { display: none; }
-  .app--workspace .topbar .iconbtn, .app--workspace .searchbtn { min-width: 44px; height: 44px; }
-  .app--workspace .searchbtn { justify-content: center; }
-  .app--workspace .searchbtn span, .app--workspace .topbar .today { display: none; }
   .topbar__back { min-height: 44px; padding: 6px; }
   .topbar__back--compact { display: inline-flex; }
   .topbar__back ~ .crumbs { display: none; }
-  .app--workspace .work { grid-template-columns: minmax(0, 1fr); height: calc(100dvh - var(--topbar)); }
-  .work--responsive:not(.work--selected) > .detail, .work--responsive.work--selected > .queue { display: none; }
-  .app--workspace .queue { border-right: 0; }
-  .app--workspace .detail__in { padding: 18px 16px 40px; }
-  .app--workspace .detail__over, .app--workspace .page__head { flex-wrap: wrap; }
-  .app--workspace .page__head .spacer { display: none; }
-  .app--workspace .page { padding-inline: 16px; }
 }
 
 @media (max-width: 540px) {
@@ -546,7 +523,5 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, 0.5); }
   .app--workspace .drow .chip { grid-column: 2; grid-row: 1; }
   .app--workspace .drow .drow__chev, .app--workspace .drow .group__chev, .app--workspace .drow > span:empty { display: none; }
   .app--workspace .offer { flex-wrap: wrap; }
-  .app--workspace .card__body:has(> .load) { overflow-x: auto; }
-  .app--workspace .load { min-width: 620px; }
 }
 .chart__note { margin-top: 8px; color: var(--text-3); font-size: 12.5px; }
