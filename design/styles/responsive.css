@@ -118,8 +118,8 @@ img, svg, video, canvas { max-width: 100%; }
 
   /* таблица нагрузки: полоса и второстепенные числа скрыты, остаются имя, «в работе», «срочные» */
   .load { grid-template-columns: minmax(0, 1fr) 72px 72px; gap: 0 12px; }
-  .load__h:nth-child(2), .load__h:nth-child(5), .load__h:nth-child(6),
-  .load__row > :nth-child(2), .load__row > :nth-child(5), .load__row > :nth-child(6) { display: none; }
+  .load__h:nth-child(2), .load__h:nth-child(5), .load__h:nth-child(6), .load__h:nth-child(7), .load__h:nth-child(8),
+  .load__row > :nth-child(2), .load__row > :nth-child(5), .load__row > :nth-child(6), .load__row > :nth-child(7), .load__row > :nth-child(8) { display: none; }
   .load__h:nth-child(3)::before { content: "В работе"; }
 
   .tabs { overflow-x: auto; scrollbar-width: none; }
@@ -211,6 +211,7 @@ img, svg, video, canvas { max-width: 100%; }
   .load__row { padding: 0 14px; }
   .load__detail .row { padding-left: 24px; }
   .load__more { padding-left: 24px; }
+  .load__who, .load__sec { padding-left: 24px; }
   .moves { font-size: 12.5px; }
 
   /* дома и компании */

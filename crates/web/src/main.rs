@@ -109,12 +109,12 @@ fn Workspace(account: Account) -> impl IntoView {
                 <Route path=path!("/load") view=move || if role == Role::Manager {
                     view! { <LoadPage/> }.into_any()
                 } else {
-                    view! { <Stub title="Нагрузка доступна руководителю отдела"/> }.into_any()
+                    view! { <Stub title="Нагрузка доступна администратору отдела"/> }.into_any()
                 }/>
                 <Route path=path!("/department/appeals") view=move || if role == Role::Manager {
                     view! { <DepartmentJournal/> }.into_any()
                 } else {
-                    view! { <Stub title="Журнал отдела доступен руководителю"/> }.into_any()
+                    view! { <Stub title="Журнал отдела доступен администратору"/> }.into_any()
                 }/>
             </Routes>
         </Shell>

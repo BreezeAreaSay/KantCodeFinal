@@ -1,4 +1,4 @@
-//! `GET /api/deadlines`: все сроки одним списком — ответы, проверки, предписания.
+//! `GET /api/deadlines`: все сроки одним списком — ответы, сроки организации проверки, проверки, предписания.
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,9 @@ pub enum DeadlineKind {
     /// Ответ УК.
     #[serde(rename = "ответ УК")]
     UkAnswer,
+    /// Срок организации контрольного мероприятия по обращению.
+    #[serde(rename = "организовать проверку")]
+    OrganizeInspection,
     /// Контрольное мероприятие.
     #[serde(rename = "контрольное мероприятие")]
     Knm,
@@ -32,6 +35,7 @@ impl DeadlineKind {
     pub const ALL: &'static [Self] = &[
         Self::CitizenReply,
         Self::UkAnswer,
+        Self::OrganizeInspection,
         Self::Knm,
         Self::PrescriptionDeadline,
         Self::PrescriptionCheck,
@@ -45,6 +49,7 @@ impl DeadlineKind {
         match self {
             Self::CitizenReply => "ответ заявителю",
             Self::UkAnswer => "ответ УК",
+            Self::OrganizeInspection => "организовать проверку",
             Self::Knm => "контрольное мероприятие",
             Self::PrescriptionDeadline => "срок предписания",
             Self::PrescriptionCheck => "проверка предписания",

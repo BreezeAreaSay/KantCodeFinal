@@ -5,9 +5,10 @@ use inspector_web_ui::prelude::*;
 use leptos_router::NavigateOptions;
 use leptos_router::hooks::query_signal_with_options;
 
-const KINDS: [(DeadlineKind, &str, &str); 6] = [
+const KINDS: [(DeadlineKind, &str, &str); 7] = [
     (DeadlineKind::CitizenReply, "reply", "Ответ заявителю"),
     (DeadlineKind::UkAnswer, "uk", "Ответ УК"),
+    (DeadlineKind::OrganizeInspection, "organize", "Организовать проверку"),
     (DeadlineKind::Knm, "knm", "Контрольное мероприятие"),
     (
         DeadlineKind::PrescriptionDeadline,
@@ -21,6 +22,30 @@ const KINDS: [(DeadlineKind, &str, &str); 6] = [
     ),
     (DeadlineKind::Unknown, "other", "Другой срок"),
 ];
+/// Групповой фильтр сохранён из списка сроков; легенда позволяет скрывать виды отдельно.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Filter { All, Reply, Uk, Knm, Prescription }
+const FILTERS: [(Filter, &str, &str); 5] = [
+    (Filter::All, "", "Все сроки"),
+    (Filter::Reply, "reply", "Ответы заявителям"),
+    (Filter::Uk, "uk", "Ответы УК"),
+    (Filter::Knm, "inspection", "Проверки по обращениям"),
+    (Filter::Prescription, "prescription", "Предписания"),
+];
+impl Filter {
+    fn from_key(key: &str) -> Self {
+        FILTERS.iter().find(|(_, k, _)| *k == key).map_or(Self::All, |(f, _, _)| *f)
+    }
+    fn takes(self, kind: DeadlineKind) -> bool {
+        match self {
+            Self::All => true,
+            Self::Reply => kind == DeadlineKind::CitizenReply,
+            Self::Uk => kind == DeadlineKind::UkAnswer,
+            Self::Knm => matches!(kind, DeadlineKind::OrganizeInspection | DeadlineKind::Knm),
+            Self::Prescription => matches!(kind, DeadlineKind::PrescriptionDeadline | DeadlineKind::PrescriptionCheck),
+        }
+    }
+}
 fn kind_key(kind: DeadlineKind) -> &'static str {
     KINDS
         .iter()
@@ -63,6 +88,15 @@ fn kind_view(kind: DeadlineKind) -> (&'static str, &'static str, [&'static str; 
             ["ответ заявителю", "ответа заявителям", "ответов заявителям"],
         ),
         DeadlineKind::UkAnswer => ("mail", "ответ УК", ["ответ УК", "ответа УК", "ответов УК"]),
+        DeadlineKind::OrganizeInspection => (
+            "calendar",
+            "организовать проверку",
+            [
+                "срок организации проверки",
+                "срока организации проверки",
+                "сроков организации проверки",
+            ],
+        ),
         DeadlineKind::Knm => (
             "flag",
             "проверка",
@@ -195,6 +229,7 @@ pub fn DeadlinesPage() -> impl IntoView {
     let (month, set_month) = query_signal_with_options::<NaiveDate>("month", stay());
     let (day, set_day) = query_signal_with_options::<NaiveDate>("day", stay());
     let (hidden, set_hidden) = query_signal_with_options::<String>("hidden", stay());
+    let (kind, set_kind) = query_signal_with_options::<String>("kind", stay());
     let (inspector, set_inspector) = query_signal_with_options::<i32>("inspector", stay());
     let here = routes::here();
     let manager = app.role() == Some(dto::Role::Manager);
@@ -250,6 +285,12 @@ pub fn DeadlinesPage() -> impl IntoView {
                     </label>
                 })}
             </div>
+            <div class="kinds calendar-filters" role="group" aria-label="Фильтр сроков">
+                {FILTERS.iter().map(|&(filter, key, label)| view! {
+                    <button aria-pressed=move || (Filter::from_key(&kind.get().unwrap_or_default()) == filter).to_string()
+                        on:click=move |_| set_kind.set((!key.is_empty()).then(|| key.to_string()))>{label}</button>
+                }).collect_view()}
+            </div>
             {move || deadlines.error.get().map(|e| view! { <ErrorBox message=e.message/> })}
             {move || match deadlines.data.get().flatten() {
                 Some(data) => {
@@ -273,13 +314,14 @@ pub fn DeadlinesPage() -> impl IntoView {
                                 <div class="cal__dow" aria-hidden="true"><span>"пн"</span><span>"вт"</span><span>"ср"</span><span>"чт"</span><span>"пт"</span><span>"сб"</span><span>"вс"</span></div>
                                 <div class="cal__grid">{move || {
                                     let hidden = hidden.get().unwrap_or_default();
+                                    let filter = Filter::from_key(&kind.get().unwrap_or_default());
                                     grid_start.iter_days().take_while(|d| *d <= grid_end).map(|date| {
                                         if date < first || date > last { return view! { <span class="cell cell--off"><span class="cell__d">{date.day()}</span></span> }.into_any(); }
                                         let marks = KINDS.iter().filter_map(|(kind,key,label)| {
-                                            let n = grid_items.iter().filter(|i| i.date == date && i.kind == *kind && visible(&hidden, *kind)).count();
+                                            let n = grid_items.iter().filter(|i| i.date == date && i.kind == *kind && filter.takes(*kind) && visible(&hidden, *kind)).count();
                                             (n > 0).then(|| view! { <span class=format!("calendar-mark calendar-mark--{key}") title=format!("{label}: {n}")>{n}</span> })
                                         }).collect_view();
-                                        let late = date < today && grid_items.iter().any(|i| i.date == date && visible(&hidden, i.kind));
+                                        let late = date < today && grid_items.iter().any(|i| i.date == date && filter.takes(i.kind) && visible(&hidden, i.kind));
                                         view! { <button class="cell calendar-cell" class:cell--today=date == today aria-pressed=move || (day.get() == Some(date)).to_string()
                                             aria-label=format!("{}{}", format::date_words(date), if late { ", есть просроченные сроки" } else { "" })
                                             on:click=move |_| set_day.set((day.get_untracked() != Some(date)).then_some(date))>
@@ -304,7 +346,8 @@ pub fn DeadlinesPage() -> impl IntoView {
                                 {move || {
                                     let selected = day.get();
                                     let hidden = hidden.get().unwrap_or_default();
-                                    let filtered: Vec<_> = list_items.iter().filter(|i| selected.is_none_or(|d| i.date == d) && visible(&hidden, i.kind)).cloned().collect();
+                                    let filter = Filter::from_key(&kind.get().unwrap_or_default());
+                                    let filtered: Vec<_> = list_items.iter().filter(|i| selected.is_none_or(|d| i.date == d) && filter.takes(i.kind) && visible(&hidden, i.kind)).cloned().collect();
                                     if filtered.is_empty() { return view! { <div class="card"><EmptyState>"Сроков не найдено"</EmptyState></div> }.into_any(); }
                                     let mut grouped: Vec<(NaiveDate, Vec<DeadlineItem>)> = Vec::new();
                                     for item in filtered { if let Some((_, rows)) = grouped.last_mut().filter(|(d, _)| *d == item.date) { rows.push(item); } else { grouped.push((item.date, vec![item])); } }
@@ -351,6 +394,12 @@ mod tests {
         assert!(!visible("reply,check", DeadlineKind::CitizenReply));
         assert!(!visible("reply,check", DeadlineKind::PrescriptionCheck));
         assert!(visible("reply,check", DeadlineKind::Knm));
+        assert_eq!(kind_key(DeadlineKind::OrganizeInspection), "organize");
+        assert!(Filter::Knm.takes(DeadlineKind::OrganizeInspection));
+        assert!(Filter::Knm.takes(DeadlineKind::Knm));
+        assert!(!Filter::Knm.takes(DeadlineKind::CitizenReply));
+        assert!(!visible("organize", DeadlineKind::OrganizeInspection));
+        assert!(visible("organize", DeadlineKind::Knm));
         assert!(visible("reply,check", DeadlineKind::Unknown));
     }
 }

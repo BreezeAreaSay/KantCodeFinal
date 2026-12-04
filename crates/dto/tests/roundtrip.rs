@@ -27,6 +27,7 @@ fn queue_item_json() -> Value {
         "text": "Нет отопления в подъезде, телефоны УК не отвечают…",
         "problem": {"code": "no_heating", "label": "Нет отопления"},
         "score": 120, "severity": 3, "severity_label": "авария или угроза жизни", "days_left": 2, "reply_due": "2026-11-19",
+        "inspect_due": "2026-10-25", "inspect_days_left": -23,
         "reasons": [
             {"code": "severity", "text": "Нет отопления: авария или угроза жизни", "points": 60},
             {"code": "norm", "text": "Норматив устранения — 1 сутки, с обращения прошло 28 дней", "points": 20},
@@ -46,6 +47,7 @@ fn queue_item_bare_json() -> Value {
         "id": 46001, "received": "2026-11-10", "source": "ввод вручную", "address": null, "house_id": null, "territory": null,
         "topic": null, "text": "Во дворе не убирают", "problem": {"code": "topic", "label": "Иное"},
         "score": -5, "severity": 0, "severity_label": "справочный вопрос", "days_left": -3, "reply_due": "2026-12-10",
+        "inspect_due": "2026-12-05", "inspect_days_left": 18,
         "reasons": [{"code": "severity", "text": "Иное: справочный вопрос", "points": 15}, {"code": "manual", "text": "Приоритет изменён инспектором", "points": -20}],
         "uk_status": "нет запроса", "citizen_status": "промежуточный ответ", "uk_due": null, "knm_date": "2026-11-25", "assignee": null,
         "uk": null, "brief": {"kind": "flag", "text": "Номер дома не указан"}
@@ -120,6 +122,7 @@ fn appeal_json() -> Value {
                     "norm_verified": true, "norm_source": "Постановление Правительства № 354", "apartment": true, "matched_by": "сохранено",
                     "matched_fragment": "", "determined_by": "модель", "about": "отсутствия отопления в подъезде"},
         "state": {"score": 120, "severity": 3, "severity_label": "авария или угроза жизни", "days_left": 2, "reply_due": "2026-11-19",
+                  "inspect_due": "2026-10-25", "inspect_days_left": -23,
                   "reasons": [{"code": "severity", "text": "Нет отопления: авария или угроза жизни", "points": 60}],
                   "uk_status": "ответа нет, срок вышел", "citizen_status": "нет ответа", "uk_due": "2026-11-16", "knm_date": null},
         "hints": [
@@ -535,6 +538,12 @@ fn company() {
 fn deadlines() {
     let by_appeal: DeadlineItem = assert_roundtrip(deadline_appeal_json());
     assert_eq!((by_appeal.kind, by_appeal.appeal_id, by_appeal.demo), (DeadlineKind::UkAnswer, Some(45062), None));
+    // срок инспектора: новый вид, у него тоже номер обращения, а полей предписания нет
+    let inspect: DeadlineItem = assert_roundtrip(json!({
+        "date": "2026-11-22", "kind": "организовать проверку", "appeal_id": 45063, "address": "ул. Ленина, д. 15", "assignee": 11,
+        "title": "Уборка подъезда", "overdue": false, "days": 5}));
+    assert_eq!((inspect.kind, inspect.appeal_id, inspect.prescription_id), (DeadlineKind::OrganizeInspection, Some(45063), None));
+    assert_eq!(DeadlineKind::OrganizeInspection.label(), "организовать проверку");
     let by_prescription: DeadlineItem = assert_roundtrip(deadline_prescription_json());
     assert_eq!((by_prescription.prescription_id.as_deref(), by_prescription.house_id, by_prescription.days), (Some("ПР-2026-0388"), Some(8530), -7));
 
@@ -580,8 +589,10 @@ fn load() {
     let response: LoadResponse = assert_roundtrip(json!({
         "today": "2026-11-17", "average_open": 23.4,
         "inspectors": [
-            {"id": 1, "name": "Инспектор 1", "open": 21, "urgent": 8, "reply_soon": 7, "visits_7d": 7, "overloaded": false, "knm": 2},
-            {"id": 16, "name": "Инспектор 16", "open": 41, "urgent": 12, "reply_soon": 9, "visits_7d": 0, "overloaded": true, "knm": 0}
+            {"id": 1, "name": "Инспектор 1", "open": 21, "urgent": 8, "reply_soon": 7, "visits_7d": 7, "overloaded": false, "knm": 2,
+             "districts": ["Калининград"], "prescriptions": 4, "knm_7d": 1},
+            {"id": 16, "name": "Инспектор 16", "open": 41, "urgent": 12, "reply_soon": 9, "visits_7d": 0, "overloaded": true, "knm": 0,
+             "districts": ["Зеленоградский", "Пионерский"], "prescriptions": 0, "knm_7d": 0}
         ]}));
     assert_eq!((response.average_open, response.inspectors[0].knm, response.inspectors[1].overloaded), (23.4, 2, true));
 
@@ -729,14 +740,15 @@ fn management_districts() {
         "today": "2026-11-17", "unknown_year": 199,
         "districts": [{"code": "27510", "name": "Зеленоградский", "full_name": "Зеленоградский муниципальный округ",
             "population": 39621, "year": 1558, "open": 13, "urgent": 1, "total": 3541,
-            "inspectors": [{"id": 3, "open": 2}, {"id": 8, "open": 2}]}]}));
+            "inspectors": [{"id": 3, "open": 2}, {"id": 8, "open": 2}], "assigned": [3, 8]}]}));
     assert_eq!(answer.districts[0].inspectors[1], DistrictInspector { id: 8, open: 2 });
+    assert_eq!(answer.districts[0].assigned, [3, 8]);
     assert!(serde_json::from_value::<DistrictsResponse>(json!({"today": "2026-11-17", "districts": []})).is_err());
 }
 
 #[test]
 fn unknown_deadline_kind_does_not_break_response() {
-    let expected = ["ответ заявителю", "ответ УК", "контрольное мероприятие", "срок предписания", "проверка предписания"];
+    let expected = ["ответ заявителю", "ответ УК", "организовать проверку", "контрольное мероприятие", "срок предписания", "проверка предписания"];
     assert_eq!(DeadlineKind::ALL.iter().map(|kind| kind.as_str()).collect::<Vec<_>>(), expected);
     for &kind in DeadlineKind::ALL {
         assert_eq!(serde_json::to_value(kind).unwrap(), json!(kind.as_str()));
@@ -745,6 +757,25 @@ fn unknown_deadline_kind_does_not_break_response() {
         assert_eq!(kind.as_str().parse::<DeadlineKind>().unwrap(), kind);
     }
     assert!("такого значения нет".parse::<DeadlineKind>().is_err());
-    let kind: DeadlineKind = serde_json::from_str("\"организовать проверку\"").unwrap();
+    let kind: DeadlineKind = serde_json::from_str("\"новый вид срока\"").unwrap();
     assert_eq!(kind, DeadlineKind::Unknown);
+}
+
+#[test]
+fn management_cabinet() {
+    let summary: DepartmentSummary = assert_roundtrip(json!({
+        "today": "2026-11-17", "week_end": "2026-11-24", "in_work": 468, "waiting_uk": 40, "citizen_overdue": 12, "knm_week": 5, "prescriptions_week": 9}));
+    assert_eq!(summary.in_work, 468);
+    let map: DepartmentMap = assert_roundtrip(json!({
+        "points": [{"appeal_id": 7, "severity": 3, "lat": 54.7, "lon": 20.5, "label": "Нет отопления",
+            "address": "ул. Киевская, д. 103", "days_left": -2, "inspector": 4}, {"appeal_id": 8, "severity": 0, "lat": 54.8, "lon": 20.4,
+            "label": "Иное", "days_left": 5}],
+        "without_coordinates": 3}));
+    assert_eq!(map.points[1].inspector, None);
+    let detail: InspectorDetail = assert_roundtrip(json!({
+        "appeals": [{"id": 7, "problem": "Нет отопления", "address": null, "severity": 3, "days_left": 2}], "appeals_total": 20,
+        "prescriptions": [{"id": "ДЕМО-0001", "number": "ДЕМО-ЖК/2026-0001", "house_id": 5, "address": "ул. Земельная, д. 4А",
+            "violation": "Отопление", "deadline": "2026-11-10", "check_date": "2026-11-17", "status": "действует", "demo": true}],
+        "knm": [{"appeal_id": 7, "date": "2026-11-20", "address": null, "problem": "Нет отопления"}]}));
+    assert_eq!(detail.knm[0].date, date(2026, 11, 20));
 }

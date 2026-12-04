@@ -1,93 +1,22 @@
-use axum::{Json, extract::{Query, State}};
+use axum::{Json, extract::{Path, Query, State}};
 use inspector_dto::{
-    DepartmentAppeal, DepartmentAppeals, DepartmentRow, DepartmentStats, DistrictInspector, DistrictStat, DistrictsResponse,
-    InspectorId,
+    DepartmentAppeal, DepartmentAppeals, DepartmentMap, DepartmentPoint, DepartmentRow, DepartmentStats, DepartmentSummary,
+    DistrictInspector, DistrictStat, DistrictsResponse, InspectorAppeal, InspectorDetail, InspectorId, InspectorKnm,
+    InspectorPrescription,
 };
 use serde::Deserialize;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-use crate::{app::AppState, db, error::ApiResult};
+use crate::{
+    app::{ACTIVE_PRESCRIPTION, AppState},
+    db,
+    error::ApiResult,
+    params::path_int,
+    territory,
+};
 
-// Первые пять знаков ОКТМО, наименование округа, его центр и население.
-// Коды: Росстат, https://rosstat.gov.ru/storage/mediabank/pr_9-16012025.pdf#page=23
-// Население на 1 января 2025 года: Росстат, «Численность постоянного населения Российской Федерации
-// по муниципальным образованиям»; сведены в статье Википедии «Административно-территориальное деление
-// Калининградской области».
-const DISTRICTS: [(&str, &str, &str, i64); 22] = [
-    ("27701", "Городской", "калининград", 488690),
-    ("27503", "Багратионовский", "багратионовск", 33108),
-    ("27705", "Балтийский", "балтийск", 29432),
-    ("27506", "Гвардейский", "гвардейск", 28792),
-    ("27507", "Гурьевский", "гурьевск", 112558),
-    ("27709", "Гусевский", "гусев", 37175),
-    ("27510", "Зеленоградский", "зеленоградск", 39621),
-    ("27513", "Краснознаменский", "краснознаменск", 10663),
-    ("27711", "Ладушкинский", "ладушкин", 3701),
-    ("27712", "Мамоновский", "мамоново", 8391),
-    ("27514", "Неманский", "неман", 15035),
-    ("27515", "Нестеровский", "нестеров", 11437),
-    ("27516", "Озёрский", "озёрск", 12379),
-    ("27717", "Пионерский", "пионерский", 12649),
-    ("27518", "Полесский", "полесск", 16806),
-    ("27519", "Правдинский", "правдинск", 17931),
-    ("27725", "Светловский", "светлый", 27350),
-    ("27734", "Светлогорский", "светлогорск", 21354),
-    ("27527", "Славский", "славск", 15401),
-    ("27730", "Советский", "советск", 38270),
-    ("27539", "Черняховский", "черняховск", 44963),
-    ("27740", "Янтарный", "янтарный", 7198),
-];
-
-fn district_by_code(value: &str) -> Option<usize> {
-    let code: String = value.chars().filter(|c| !c.is_whitespace()).collect();
-    if !matches!(code.len(), 8 | 11) || !code.bytes().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    let prefix = &code[..5];
-    DISTRICTS.iter().position(|&(current, _, _, _)| {
-        current == prefix
-            // При преобразовании городского или муниципального района в округ
-            // менялся тип в третьем разряде, номер муниципалитета сохранялся.
-            || (current.starts_with("275") && matches!(&prefix[..3], "276" | "277")
-                && current[3..] == prefix[3..])
-    })
-}
-
-fn district_by_name(value: &str) -> Option<usize> {
-    let normalized = value.trim().to_lowercase().replace('ё', "е");
-    let name = normalized.trim_start_matches("р-н.").trim_start_matches("р-н").trim()
-        .trim_end_matches("муниципальный округ").trim_end_matches("городской округ")
-        .trim_end_matches("муниципальный район").trim_end_matches("район").trim();
-    DISTRICTS.iter().position(|&(_, district, center, _)| {
-        district.to_lowercase().replace('ё', "е") == name || center.replace('ё', "е") == name
-    })
-}
-
-fn district_by_address(address: &str) -> Option<usize> {
-    address.split(',').find_map(|part| {
-        let part = part.trim().to_lowercase();
-        let locality = ["г.", "г ", "город ", "пгт ", "пгт.", "п.", "посёлок ", "поселок "]
-            .iter().find_map(|prefix| part.strip_prefix(prefix)).unwrap_or(&part);
-        district_by_name(locality)
-    })
-}
-
-fn district(house_code: &str, territory: &str, code: &str, address: &str) -> Option<usize> {
-    district_by_address(address)
-        .or_else(|| district_by_name(territory))
-        .or_else(|| district_by_code(house_code))
-        .or_else(|| district_by_code(code))
-        .or_else(|| district_by_name(code))
-}
-
-fn district_label(prefix: &str, name: &str) -> String {
-    match prefix {
-        "27701" => "Калининград".into(),
-        code if code.starts_with("275") => format!("{name} муниципальный округ"),
-        _ => format!("{name} городской округ"),
-    }
-}
+use inspector_domain::districts::{DISTRICTS, label as district_label, locate as district};
 
 pub async fn stats(State(app): State<AppState>) -> ApiResult<Json<DepartmentStats>> {
     let mut db = app.pool.get().await?;
@@ -153,6 +82,7 @@ pub async fn districts(State(app): State<AppState>) -> ApiResult<Json<DistrictsR
     let mut db = app.pool.get().await?;
     let tx = db.build_transaction().read_only(true).isolation_level(tokio_postgres::IsolationLevel::RepeatableRead).start().await?;
     let today = db::today_of(&tx).await?;
+    let pools = territory::load_pools(&tx).await?;
     let rows = tx.query(
         "select coalesce(h.municipality, '') as house_code, coalesce(h.territory, '') as territory,
                 coalesce(a.municipality, '') as code, coalesce(a.address, h.address, '') as address,
@@ -199,6 +129,7 @@ pub async fn districts(State(app): State<AppState>) -> ApiResult<Json<DistrictsR
             urgent: sum.urgent,
             total: sum.total,
             inspectors,
+            assigned: pools.get(prefix).cloned().unwrap_or_default(),
         }
     }).collect();
     Ok(Json(DistrictsResponse { today, districts, unknown_year }))
@@ -235,25 +166,126 @@ pub async fn appeals(State(app): State<AppState>, Query(query): Query<AppealQuer
     Ok(Json(DepartmentAppeals { items, more }))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// `GET /api/management/summary`: сводные индикаторы отдела.
+pub async fn summary(State(app): State<AppState>) -> ApiResult<Json<DepartmentSummary>> {
+    let db = app.pool.get().await?;
+    let today = db::today_of(&db).await?;
+    let a = db::one(
+        &db,
+        "select count(*) as in_work,
+                count(*) filter (where s.uk_status in ('ждём ответ', 'ответа нет, срок вышел')) as waiting_uk,
+                count(*) filter (where s.citizen_status <> 'итоговый ответ' and s.days_left < 0) as citizen_overdue,
+                count(*) filter (where s.knm_date between $1 and $1::date + 7) as knm_week
+           from appeals a left join appeal_state s on s.appeal_id = a.id where a.is_open",
+        &[&today],
+    ).await?;
+    let p = db::one(
+        &db,
+        "select count(*) as n from prescriptions where status = any($1) and deadline_date between $2 and $2::date + 7",
+        &[&ACTIVE_PRESCRIPTION.as_slice(), &today],
+    ).await?;
+    Ok(Json(DepartmentSummary {
+        today,
+        week_end: crate::app::plus_days(today, 7),
+        in_work: a.try_get("in_work")?,
+        waiting_uk: a.try_get("waiting_uk")?,
+        citizen_overdue: a.try_get("citizen_overdue")?,
+        knm_week: a.try_get("knm_week")?,
+        prescriptions_week: p.try_get("n")?,
+    }))
+}
 
-    #[test]
-    fn resolves_official_and_historical_codes() {
-        assert_eq!(district_by_code("27 507 000"), district_by_code("27707000"));
-        assert_eq!(district_by_code("27507000136"), district_by_name("Гурьевский"));
-        assert_eq!(district_by_code("27701000001"), district_by_name("Калининград"));
-        assert_eq!(district_by_code("27500000"), None);
-        assert_eq!(district_by_code("99999999"), None);
+/// `GET /api/management/map`: все открытые обращения точками; без координат дома — только в счёте.
+pub async fn map(State(app): State<AppState>) -> ApiResult<Json<DepartmentMap>> {
+    let db = app.pool.get().await?;
+    let rows = db::rows(
+        &db,
+        "select a.id, a.assignee, a.address, a.problem_code, a.subsubject, s.severity, s.days_left, h.lat, h.lon
+           from appeals a join appeal_state s on s.appeal_id = a.id left join houses h on h.id = a.house_id
+          where a.is_open order by a.id",
+        &[],
+    ).await?;
+    let mut points = Vec::with_capacity(rows.len());
+    let mut without_coordinates = 0;
+    for row in &rows {
+        let (lat, lon): (Option<f64>, Option<f64>) = (row.try_get("lat")?, row.try_get("lon")?);
+        let (Some(lat), Some(lon)) = (lat, lon) else {
+            without_coordinates += 1;
+            continue;
+        };
+        points.push(DepartmentPoint {
+            appeal_id: row.try_get("id")?,
+            severity: app.severity(row.try_get("severity")?)?.0.get(),
+            lat,
+            lon,
+            label: app.problem_label(row.try_get("problem_code")?, row.try_get("subsubject")?),
+            address: row.try_get("address")?,
+            days_left: row.try_get("days_left")?,
+            inspector: row.try_get("assignee")?,
+        });
     }
+    Ok(Json(DepartmentMap { points, without_coordinates }))
+}
 
-    #[test]
-    fn uses_explicit_locality_but_does_not_match_street_names() {
-        assert_eq!(district("27701000", "", "27701000", "г. Светлогорск, ул. Садовая"),
-            district_by_name("Светлогорский городской округ"));
-        assert_eq!(district("", "", "", "р-н. Озерский, п. Новостроево, ул. Садовая"),
-            district_by_code("27516000"));
-        assert_eq!(district("", "", "", "ул. Гурьевская, д. 2"), None);
-    }
+/// Сколько обращений инспектора показывает раскрытая строка таблицы.
+const FIRST_APPEALS: i64 = 10;
+
+/// `GET /api/management/inspectors/{id}`: открытые обращения, действующие предписания и плановые КНМ инспектора.
+pub async fn inspector(State(app): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<InspectorDetail>> {
+    let id = crate::params::inspector_id(path_int(&id, "Номер специалиста")?);
+    let db = app.pool.get().await?;
+    let today = db::today_of(&db).await?;
+    let appeals_total: i64 = db::one(&db, "select count(*) as n from appeals where is_open and assignee = $1", &[&id]).await?.try_get("n")?;
+    let appeals = db::rows(
+        &db,
+        "select a.id, a.address, a.problem_code, a.subsubject, s.severity, s.days_left
+           from appeals a join appeal_state s on s.appeal_id = a.id
+          where a.is_open and a.assignee = $1 order by s.score desc, a.id limit $2",
+        &[&id, &FIRST_APPEALS],
+    ).await?
+    .iter()
+    .map(|r| Ok(InspectorAppeal {
+        id: r.try_get("id")?,
+        problem: app.problem_label(r.try_get("problem_code")?, r.try_get("subsubject")?),
+        address: r.try_get("address")?,
+        severity: app.severity(r.try_get("severity")?)?.0,
+        days_left: r.try_get("days_left")?,
+    }))
+    .collect::<ApiResult<Vec<_>>>()?;
+    let prescriptions = db::rows(
+        &db,
+        "select p.id, p.number, p.house_id, h.address, p.violation_type, p.deadline_date, p.check_date, p.status, p.is_demo
+           from prescriptions p left join houses h on h.id = p.house_id
+          where p.inspector = $1 and p.status = any($2) order by p.deadline_date nulls last, p.id",
+        &[&id, &ACTIVE_PRESCRIPTION.as_slice()],
+    ).await?
+    .iter()
+    .map(|r| Ok(InspectorPrescription {
+        id: r.try_get("id")?,
+        number: r.try_get("number")?,
+        house_id: r.try_get("house_id")?,
+        address: r.try_get("address")?,
+        violation: r.try_get("violation_type")?,
+        deadline: r.try_get("deadline_date")?,
+        check_date: r.try_get("check_date")?,
+        status: r.try_get("status")?,
+        demo: r.try_get("is_demo")?,
+    }))
+    .collect::<ApiResult<Vec<_>>>()?;
+    let knm = db::rows(
+        &db,
+        "select a.id, s.knm_date, a.address, a.problem_code, a.subsubject
+           from appeal_state s join appeals a on a.id = s.appeal_id
+          where a.is_open and a.assignee = $1 and s.knm_date >= $2 order by s.knm_date, a.id",
+        &[&id, &today],
+    ).await?
+    .iter()
+    .map(|r| Ok(InspectorKnm {
+        appeal_id: r.try_get("id")?,
+        date: r.try_get("knm_date")?,
+        address: r.try_get("address")?,
+        problem: app.problem_label(r.try_get("problem_code")?, r.try_get("subsubject")?),
+    }))
+    .collect::<ApiResult<Vec<_>>>()?;
+    Ok(Json(InspectorDetail { appeals, appeals_total, prescriptions, knm }))
 }

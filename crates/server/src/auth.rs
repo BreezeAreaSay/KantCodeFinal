@@ -69,8 +69,8 @@ pub async fn init(app: &App) -> ApiResult<()> {
         ).await?;
         tx.execute(
             "insert into auth_accounts (login, name, password_hash, role, demo)
-             values ('demo.manager', 'Руководитель отдела', $1, 'manager', true)
-             on conflict (login) do nothing",
+             values ('demo.manager', 'Администратор отдела', $1, 'manager', true)
+             on conflict (login) do update set name = excluded.name where auth_accounts.demo",
             &[&hash],
         ).await?;
     }

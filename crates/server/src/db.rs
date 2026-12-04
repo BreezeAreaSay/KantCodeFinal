@@ -53,6 +53,18 @@ pub async fn exec(db: &impl GenericClient, sql: &str, params: Params<'_>) -> Api
     Ok(db.execute(&statement, params).await?)
 }
 
+/// Доводит схему базы, собранной прежней версией, до нынешней: команды повторяемые, на новой базе ничего не меняют.
+/// Загрузчик создаёт всё по db/schema.sql; сервер дополняет только то, что появилось после первой загрузки.
+pub async fn migrate(db: &impl GenericClient) -> ApiResult<()> {
+    exec(
+        db,
+        "alter table appeal_state add column if not exists inspect_due date",
+        &[],
+    )
+    .await?;
+    Ok(())
+}
+
 /// «Сегодня» прототипа: всегда из таблицы `meta`, не из часов компьютера.
 pub async fn today_of(db: &impl GenericClient) -> ApiResult<NaiveDate> {
     let row = opt(db, "select value from meta where key = 'today'", &[]).await?;

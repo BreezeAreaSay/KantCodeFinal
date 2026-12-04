@@ -135,7 +135,7 @@ fn Rail(open: RwSignal<bool>, on_close: Callback<()>) -> impl IntoView {
                     <p class="rail__label" id="nav-work">"Работа"</p>
                     {match role {
                         Some(Role::Manager) => view! {
-                            <RailItem href=routes::HOME icon="users" label="Кабинет руководителя" exact=true/>
+                            <RailItem href=routes::HOME icon="users" label="Кабинет администратора" exact=true/>
                             <RailItem href=routes::DEADLINES icon="calendar-clock" label="Календарь"/>
                         }.into_any(),
                         _ => view! {
@@ -198,7 +198,7 @@ fn AccountMenu(account: Account) -> impl IntoView {
     let save = crate::query::Mutation::new();
     let short = match account.role {
         Role::Inspector => format!("И{}", account.inspector_id.unwrap_or_default()),
-        Role::Manager => "Р".into(),
+        Role::Manager => "А".into(),
     };
     let name = account.name;
     let title = name.clone();
