@@ -16,7 +16,7 @@ use leptos_router::NavigateOptions;
 use leptos_router::components::{Redirect, Route, Router, Routes};
 use leptos_router::hooks::{use_navigate, use_params_map, use_query_map};
 use leptos_router::path;
-use management::{AdminHome, DepartmentJournal, ManagerHome};
+use management::{DepartmentJournal, ManagerHome};
 
 /// Временная заглушка экрана: пока экран не подключён, показывает его название.
 #[component]
@@ -28,6 +28,11 @@ fn Stub(title: &'static str) -> impl IntoView {
             <A href=routes::HOME attr:class="btn">"На главную"</A>
         </main>
     }
+}
+
+/// Окно уже планшета по вертикали: очередь и карточка в нём не помещаются рядом (граница та же, что в `responsive.css`).
+fn narrow_screen() -> bool {
+    window().inner_width().ok().and_then(|w| w.as_f64()).is_some_and(|w| w <= 900.0)
 }
 
 /// «Обращения»: очередь слева, карточка выбранного обращения справа. Номер обращения — в адресе.
@@ -65,9 +70,16 @@ fn AppealsPage() -> impl IntoView {
         Some(id) => vec![Crumb::link("Обращения", format!("{}{}", routes::APPEALS, filters())), Crumb::here(format!("№ {id}"))],
         None => vec![Crumb::here("Обращения")],
     });
+    // на узком экране очередь и карточка показываются по очереди: открыта карточка — очередь скрыта, и наоборот
+    Effect::new(move |_| {
+        if selected.get().is_some() && narrow_screen() {
+            window().scroll_to_with_x_and_y(0.0, 0.0);
+        }
+    });
     view! {
-        <div class="work work--responsive" class:work--selected=move || selected.get().is_some()>
+        <div class="work" class:has-selection=move || selected.get().is_some()>
             <QueuePanel selected=selected on_select=on_select/>
+            <A href=move || format!("{}{}", routes::APPEALS, filters()) attr:class="work__back"><Icon name="chevron-right"/>"К очереди"</A>
             <AppealPanel id=selected/>
         </div>
     }.into_any()
@@ -83,7 +95,6 @@ fn Workspace(account: Account) -> impl IntoView {
                 <Route path=path!("/") view=move || match role {
                     Role::Inspector => view! { <HomePage/> }.into_any(),
                     Role::Manager => view! { <ManagerHome/> }.into_any(),
-                    Role::Admin => view! { <AdminHome/> }.into_any(),
                 }/>
                 <Route path=path!("/login") view=|| view! { <Redirect path=routes::HOME/> }/>
                 <Route path=path!("/appeals/:id?") view=AppealsPage/>

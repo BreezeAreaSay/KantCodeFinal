@@ -9,14 +9,14 @@ use deadpool_postgres::GenericClient;
 use inspector_domain::steps::{self, BriefRow, UK_PENDING};
 use inspector_domain::text::short;
 use inspector_dto::{
-    Brief, BriefKind, Counts, ProblemRef, QueueItem, QueueResponse, Reason, UkRef,
+    Brief, BriefKind, CategoryCount, Counts, ProblemRef, QueueItem, QueueResponse, Reason, UkRef,
 };
 use tokio_postgres::Row;
 use tokio_postgres::types::{Json as PgJson, ToSql};
 
 use crate::app::{self, App, AppState};
 use crate::db;
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 use crate::params::{Query, inspector_id};
 
 /// Строки очереди; условие отбора и порядок дописывает вызывающий.
@@ -216,8 +216,8 @@ pub async fn queue_rows(
 /// Счётчики над очередью: по всем специалистам или по одному.
 pub async fn queue_counts(db: &impl GenericClient, assignee: Option<i32>) -> ApiResult<Counts> {
     const COUNTS: &str = "select count(*) as open,
-                   count(*) filter (where s.days_left < 0) as reply_overdue,
-                   count(*) filter (where s.days_left between 0 and 5) as reply_soon,
+                   count(*) filter (where s.days_left < 0 and s.severity < 2) as reply_overdue,
+                   count(*) filter (where s.days_left between 0 and 5 and s.severity < 2) as reply_soon,
                    count(*) filter (where s.severity >= 2) as urgent,
                    count(*) filter (where s.uk_status = 'ответа нет, срок вышел') as uk_overdue,
                    count(*) filter (where s.uk_status = 'ждём ответ') as uk_waiting
@@ -237,6 +237,71 @@ pub async fn queue_counts(db: &impl GenericClient, assignee: Option<i32>) -> Api
     })
 }
 
+/// Открытые обращения специалиста, сгруппированные по (код типа, тема): из них считаются категории и отбор по категории.
+/// У обращения с известным типом тема в ключе пустая — категорию определяет тип, а тем у типов бывает много.
+struct Groups(Vec<(String, String, i64)>);
+
+impl Groups {
+    async fn read(db: &impl GenericClient, app: &App, assignee: Option<i32>) -> ApiResult<Self> {
+        const GROUPS: &str = "select coalesce(a.problem_code, '') as code,
+                   case when a.problem_code = any($1) then '' else coalesce(a.subsubject, '') end as topic,
+                   count(*) as n
+            from appeal_state s join appeals a on a.id = s.appeal_id where a.is_open";
+        const BY: &str = " group by 1, 2";
+        let known = known_codes(app);
+        let rows = match assignee.filter(|&a| a != 0) {
+            Some(a) => {
+                db::rows(db, &format!("{GROUPS} and a.assignee = $2{BY}"), &[&known, &a]).await?
+            }
+            None => db::rows(db, &format!("{GROUPS}{BY}"), &[&known]).await?,
+        };
+        let mut groups = Vec::with_capacity(rows.len());
+        for r in &rows {
+            groups.push((r.try_get("code")?, r.try_get("topic")?, r.try_get("n")?));
+        }
+        Ok(Groups(groups))
+    }
+
+    /// Все категории в порядке показа, с числом обращений.
+    fn counts(&self, app: &App) -> Vec<CategoryCount> {
+        let mut counts: Vec<CategoryCount> = app
+            .types
+            .categories()
+            .iter()
+            .map(|c| CategoryCount { code: c.code.clone(), label: c.label.clone(), count: 0 })
+            .collect();
+        for (code, topic, n) in &self.0 {
+            if let Some(found) = app.types.category_of(Some(code), Some(topic))
+                && let Some(count) = counts.iter_mut().find(|c| c.code == found.code)
+            {
+                count.count += n;
+            }
+        }
+        counts
+    }
+
+    /// Что отобрать по категории: коды типов и темы обращений без типа.
+    fn of_category(&self, app: &App, category: &str) -> (Vec<String>, Vec<String>) {
+        let (mut codes, mut topics) = (Vec::new(), Vec::new());
+        for (code, topic, _) in &self.0 {
+            let is_typed = app.types.by_code(code).is_some();
+            if app.types.category_of(Some(code), Some(topic)).is_some_and(|c| c.code == category) {
+                if is_typed {
+                    codes.push(code.clone());
+                } else {
+                    topics.push(topic.clone());
+                }
+            }
+        }
+        (codes, topics)
+    }
+}
+
+/// Коды всех типов проблем из конфига.
+fn known_codes(app: &App) -> Vec<String> {
+    app.types.types().iter().map(|t| t.code.clone()).collect()
+}
+
 /// `GET /api/queue`: очередь открытых обращений по приоритету.
 pub async fn queue(State(app): State<AppState>, q: Query) -> ApiResult<Json<QueueResponse>> {
     let assignee = q.int("assignee")?.map(inspector_id);
@@ -245,8 +310,24 @@ pub async fn queue(State(app): State<AppState>, q: Query) -> ApiResult<Json<Queu
     let uk_status = q.text("uk_status").map(str::to_string);
     let citizen_status = q.text("citizen_status").map(str::to_string);
     let (urgent, soon, uk_waiting) = (q.flag("urgent")?, q.flag("soon")?, q.flag("uk_waiting")?);
+    let category = q.text("category").map(str::to_string);
     let limit = q.int_within("limit", 50, Some(0), Some(200))?;
     let offset = q.int_within("offset", 0, Some(0), None)?;
+    if let Some(code) = category.as_deref()
+        && app.types.category(code).is_none()
+    {
+        return Err(ApiError::bad_request(format!(
+            "Категории «{code}» нет в config/problem_types.json"
+        )));
+    }
+
+    let db = app.pool.get().await?;
+    let groups = Groups::read(&db, &app, assignee).await?;
+    // отбор по категории: обращения с типом из категории и обращения без типа, чья тема подошла к категории
+    let (typed, topics) = category
+        .as_deref()
+        .map_or_else(Default::default, |code| groups.of_category(&app, code));
+    let known = known_codes(&app);
 
     let mut filter = String::from(" where a.is_open");
     let mut params: Vec<&(dyn ToSql + Sync)> = Vec::new();
@@ -268,14 +349,24 @@ pub async fn queue(State(app): State<AppState>, q: Query) -> ApiResult<Json<Queu
             filter.push_str(&format!(" and {condition}(${})", params.len()));
         }
     }
+    if category.is_some() {
+        let at = params.len();
+        params.extend([&typed as &(dyn ToSql + Sync), &known, &topics]);
+        filter.push_str(&format!(
+            " and (a.problem_code = any(${}) or ((a.problem_code is null or a.problem_code <> all(${})) and coalesce(a.subsubject, '') = any(${})))",
+            at + 1,
+            at + 2,
+            at + 3
+        ));
+    }
     if urgent {
         filter.push_str(" and s.severity >= 2");
     }
     if soon {
-        filter.push_str(" and s.days_left <= 5");
+        // срочные уже в своей плашке: в «сроке до 5 дней» их не повторяем
+        filter.push_str(" and s.days_left <= 5 and s.severity < 2");
     }
 
-    let db = app.pool.get().await?;
     let total: i64 = db::one(
         &db,
         &format!("select count(*) n from appeal_state s join appeals a on a.id = s.appeal_id left join houses h on h.id = a.house_id{filter}"),
@@ -296,6 +387,7 @@ pub async fn queue(State(app): State<AppState>, q: Query) -> ApiResult<Json<Queu
     Ok(Json(QueueResponse {
         total,
         counts,
+        categories: groups.counts(&app),
         items: queue_rows(&db, &app, &rows).await?,
     }))
 }

@@ -54,7 +54,8 @@ sudo -u "$APP_USER" test -r "$ROOT/Cargo.toml" \
   || { echo "Пользователю $APP_USER не видна папка $ROOT: склонируйте проект в /opt/inspector и запустите оттуда." >&2; exit 1; }
 
 step "Настройки .env"
-[ -f .env ] || cp .env.example .env
+NEW_ENV=0
+[ -f .env ] || { cp .env.example .env; NEW_ENV=1; }
 if [ -z "$(env_value DATABASE_URL)" ] || [[ "$(env_value DATABASE_URL)" == *54329* ]]; then
   PASS="$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')"
   set_env DATABASE_URL "postgresql://$APP_USER:$PASS@127.0.0.1:5432/$DB_NAME"
@@ -62,6 +63,11 @@ fi
 if [ -n "$DOMAIN" ]; then set_env HOST 127.0.0.1; else set_env HOST 0.0.0.0; fi
 [ -n "$(env_value PORT)" ] || set_env PORT 8000
 set_env WEB_DIST crates/web/dist
+# Вход: стенд показа работает с тестовыми аккаунтами. Без AUTH_DEMO=1 их нет и войти нельзя.
+# Явно заданный в старом .env AUTH_DEMO не трогаем.
+if [ "$NEW_ENV" = 1 ] || [ -z "$(env_value AUTH_DEMO)" ]; then set_env AUTH_DEMO 1; fi
+# Без домена сайт открывается по http: cookie входа без флага Secure, иначе браузер её не сохранит.
+if [ -n "$DOMAIN" ]; then set_env AUTH_LOCAL_HTTP 0; else set_env AUTH_LOCAL_HTTP 1; fi
 chown "$APP_USER": .env && chmod 600 .env
 
 step "База PostgreSQL"

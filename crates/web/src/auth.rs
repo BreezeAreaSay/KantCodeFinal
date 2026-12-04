@@ -93,7 +93,6 @@ fn DemoAccount(account: Account, choose: Callback<String>) -> impl IntoView {
     let username = account.login.clone();
     let icon = match account.role {
         Role::Manager => "users",
-        Role::Admin => "shield-alert",
         Role::Inspector => "user-round",
     };
     view! {

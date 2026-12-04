@@ -7,7 +7,6 @@
 //! Сервер не хранит состояния между запросами: всё лежит в базе, поэтому его можно запускать в нескольких копиях.
 //! Описание запросов — docs/api.md, типы запросов и ответов — пакет `inspector-dto`.
 
-mod admin;
 mod app;
 mod appeal;
 mod auth;
@@ -104,7 +103,6 @@ fn router(app: AppState) -> Router {
         .route("/api/load/apply", post(load::load_apply))
         .route("/api/management/stats", get(management::stats))
         .route("/api/management/appeals", get(management::appeals))
-        .route("/api/admin/today", post(admin::set_today))
         .route_layer(from_fn_with_state(app.clone(), auth::authorize))
         .route("/api/auth/session", get(auth::session))
         .route("/api/auth/login", post(auth::login))

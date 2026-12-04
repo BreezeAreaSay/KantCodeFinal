@@ -69,8 +69,7 @@ pub async fn init(app: &App) -> ApiResult<()> {
         ).await?;
         tx.execute(
             "insert into auth_accounts (login, name, password_hash, role, demo)
-             values ('demo.manager', 'Руководитель отдела', $1, 'manager', true),
-                    ('demo.admin', 'Разработчик / администратор', $1, 'admin', true)
+             values ('demo.manager', 'Руководитель отдела', $1, 'manager', true)
              on conflict (login) do nothing",
             &[&hash],
         ).await?;
@@ -83,7 +82,7 @@ pub async fn create_user(app: &App, args: &[String]) -> Result<(), String> {
     let [login, role, name, inspector, subject] = args else {
         return Err("Использование: inspector auth-user ЛОГИН РОЛЬ ИМЯ ID_ИЛИ_- ЕСИА_SUB_ИЛИ_-".into());
     };
-    let role: Role = role.parse().map_err(|_| "Роль: inspector, manager или admin")?;
+    let role: Role = role.parse().map_err(|_| "Роль: inspector или manager")?;
     let inspector_id = if inspector == "-" { None } else {
         Some(inspector.parse::<i32>().map_err(|_| "Некорректный ID инспектора")?)
     };
@@ -158,8 +157,6 @@ pub async fn authorize(State(app): State<AppState>, mut request: Request, next: 
     let reading = matches!(*request.method(), Method::GET | Method::HEAD);
     let allowed = if path.starts_with("/api/load") || path.starts_with("/api/management") {
         account.role == Role::Manager
-    } else if path.starts_with("/api/admin/") {
-        account.role == Role::Admin
     } else {
         reading || account.role == Role::Inspector
     };
