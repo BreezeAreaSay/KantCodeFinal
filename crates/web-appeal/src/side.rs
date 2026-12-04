@@ -11,7 +11,7 @@ const FROM_PEOPLE: [&str; 3] = ["жильца", "жильцов", "жильцо�
 
 #[component]
 pub(crate) fn Side(appeal: Appeal) -> impl IntoView {
-    let active = can_act(&appeal);
+    let active = use_app().can_edit_appeals() && can_act(&appeal);
     view! {
         <aside class="side" aria-label="Дом">
             <Related appeal=appeal.clone()/>
@@ -133,7 +133,7 @@ fn Hints(appeal: Appeal) -> impl IntoView {
 fn Company(appeal: Appeal) -> impl IntoView {
     let card = use_card();
     let a = appeal;
-    let pick = can_act(&a).then(|| view! {
+    let pick = (use_app().can_edit_appeals() && can_act(&a)).then(|| view! {
         <button class="btn btn--s side__action" on:click=move |_| card.open(Target::Letter(LetterRequest::choose_company()))>
             "Выбрать компанию"
         </button>

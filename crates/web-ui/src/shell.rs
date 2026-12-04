@@ -4,7 +4,7 @@ use crate::ctx::{Theme, routes, use_app};
 use crate::format;
 use crate::query::{Toast, Toasts, use_query};
 use crate::ui::Icon;
-use inspector_dto::{QueueFilters, QueueResponse, SearchQuery, SearchResponse};
+use inspector_dto::{Account, QueueFilters, QueueResponse, Role, SearchQuery, SearchResponse};
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
@@ -15,6 +15,11 @@ use wasm_bindgen::JsCast;
 
 /// Набор значков: вставляется в страницу один раз, значки берутся по `#i-имя`.
 const SPRITE: &str = include_str!("../../../design/icons.svg");
+
+#[component]
+pub fn IconSprite() -> impl IntoView {
+    view! { <div inner_html=SPRITE style="display:none"></div> }
+}
 
 /// Оболочка: всё, что вокруг экрана. Экран передаётся внутрь и рисует только своё содержимое.
 #[component]
@@ -54,7 +59,7 @@ pub fn Shell(children: Children) -> impl IntoView {
         resize.remove();
     });
     view! {
-        <div inner_html=SPRITE style="display:none"></div>
+        <IconSprite/>
         <div class="app app--workspace">
             <Show when=move || menu_open.get()>
                 <div class="rail-backdrop" on:click=move |_| close_menu()></div>
@@ -84,15 +89,18 @@ fn RailItem(href: &'static str, icon: &'static str, label: &'static str, #[prop(
 #[component]
 fn Rail(open: RwSignal<bool>, on_close: Callback<()>) -> impl IntoView {
     let app = use_app();
+    let role = app.role();
+    let profile = app.account.get_value();
     // срочные у текущего специалиста — число на значке «Обращения»
     let mine = use_query(
         move || app.inspector.get(),
         |id| async move {
+            if id == 0 { return Ok(0); }
             let filters = QueueFilters { assignee: Some(id), limit: Some(1), ..Default::default() };
-            api::get_with::<QueueResponse, _>("/api/queue", &filters).await
+            api::get_with::<QueueResponse, _>("/api/queue", &filters).await.map(|q| q.counts.urgent)
         },
     );
-    let urgent = move || mine.data.with(|d| d.as_ref().map(|q| q.counts.urgent).unwrap_or(0));
+    let urgent = move || mine.data.get().unwrap_or(0);
     let (switching, set_switching) = signal(false);
     let nav = NodeRef::<html::Nav>::new();
     Effect::new(move |_| {
@@ -125,25 +133,40 @@ fn Rail(open: RwSignal<bool>, on_close: Callback<()>) -> impl IntoView {
             }>
                 <div class="rail__group" role="group" aria-labelledby="nav-work">
                     <p class="rail__label" id="nav-work">"Работа"</p>
-                    <RailItem href=routes::HOME icon="list-checks" label="Мой день" exact=true/>
-                    <RailItem href=routes::APPEALS icon="inbox" label="Обращения">
-                        {move || (urgent() > 0).then(|| view! { <span class="rail__count" title="Срочных у вас">{urgent()}</span> })}
-                    </RailItem>
-                    <RailItem href=routes::DEADLINES icon="calendar-clock" label="Сроки"/>
-                    <RailItem href=routes::VISITS icon="route" label="Выезды"/>
+                    {match role {
+                        Some(Role::Manager) => view! {
+                            <RailItem href=routes::HOME icon="users" label="Кабинет руководителя" exact=true/>
+                        }.into_any(),
+                        Some(Role::Admin) => view! {
+                            <RailItem href=routes::HOME icon="shield-alert" label="Администрирование" exact=true/>
+                        }.into_any(),
+                        _ => view! {
+                            <RailItem href=routes::HOME icon="list-checks" label="Мой день" exact=true/>
+                            <RailItem href=routes::APPEALS icon="inbox" label="Обращения">
+                                {move || (urgent() > 0).then(|| view! { <span class="rail__count" title="Срочных у вас">{urgent()}</span> })}
+                            </RailItem>
+                            <RailItem href=routes::DEADLINES icon="calendar-clock" label="Сроки"/>
+                            <RailItem href=routes::VISITS icon="route" label="Выезды"/>
+                        }.into_any(),
+                    }}
                 </div>
                 <div class="rail__group" role="group" aria-labelledby="nav-registry">
                     <p class="rail__label" id="nav-registry">"Реестры"</p>
                     <RailItem href=routes::HOUSES icon="house" label="Дома"/>
                     <RailItem href=routes::COMPANIES icon="building-2" label="Управляющие компании"/>
                 </div>
-                <div class="rail__group" role="group" aria-labelledby="nav-team">
-                    <p class="rail__label" id="nav-team">"Отдел"</p>
-                    <RailItem href=routes::LOAD icon="users" label="Нагрузка"/>
-                </div>
+                {(role == Some(Role::Manager)).then(|| view! {
+                    <div class="rail__group" role="group" aria-labelledby="nav-team">
+                        <p class="rail__label" id="nav-team">"Отдел"</p>
+                        <RailItem href=routes::DEPARTMENT_APPEALS icon="inbox" label="Все обращения"/>
+                        <RailItem href=routes::LOAD icon="users" label="Нагрузка"/>
+                    </div>
+                })}
             </nav>
             <span class="spacer"></span>
-            <div class="menu-wrap rail__profile">
+            {match profile {
+                Some(account) => view! { <AccountMenu account=account/> }.into_any(),
+                None => view! { <div class="menu-wrap rail__profile">
                 <button class="rail__me" title=move || format!("{} — сменить специалиста", app.inspector_name(app.inspector.get()))
                     aria-expanded=move || switching.get().to_string()
                     on:click=move |_| set_switching.update(|o| *o = !*o)>
@@ -166,8 +189,42 @@ fn Rail(open: RwSignal<bool>, on_close: Callback<()>) -> impl IntoView {
                         }).collect_view()}
                     </div>
                 </Show>
-            </div>
+                </div> }.into_any(),
+            }}
         </aside>
+    }
+}
+
+#[component]
+fn AccountMenu(account: Account) -> impl IntoView {
+    let open = RwSignal::new(false);
+    let save = crate::query::Mutation::new();
+    let short = match account.role {
+        Role::Inspector => format!("И{}", account.inspector_id.unwrap_or_default()),
+        Role::Manager => "Р".into(),
+        Role::Admin => "А".into(),
+    };
+    let name = account.name;
+    let title = name.clone();
+    view! {
+        <div class="menu-wrap rail__profile">
+            <button type="button" class="rail__me" title=title aria-expanded=move || open.get().to_string()
+                on:click=move |_| open.update(|value| *value = !*value)>
+                <span class="rail__avatar">{short}</span><span>{name}</span><Icon name="chevron-right" class="icon--s"/>
+            </button>
+            <Show when=move || open.get()>
+                <div class="menu-backdrop" on:click=move |_| open.set(false)></div>
+                <div class="menu menu--left menu--up">
+                    <div class="menu__label">{account.login.clone()}</div>
+                    <button class="menu__item" disabled=move || save.busy.get() on:click=move |_| {
+                        save.run(api::post::<(), _>("/api/auth/logout", &()), |_| {
+                            let _ = window().location().replace("/login");
+                        });
+                    }>"Выйти"</button>
+                    {move || save.error.get().map(|message| view! { <p class="menu__label" role="alert">{message}</p> })}
+                </div>
+            </Show>
+        </div>
     }
 }
 
@@ -178,11 +235,20 @@ fn Topbar(menu_open: RwSignal<bool>, menu_button: NodeRef<html::Button>) -> impl
     let location = use_location();
     let back = move || {
         let query = query.read();
-        query.get_str("back").and_then(routes::back_target).map(|(href, label)| (href, label, false))
+        query.get_str("back").and_then(routes::back_target).map(|(href, label)| {
+            let label = if href.split('?').next() == Some(routes::HOME) && app.role() == Some(Role::Manager) {
+                "К сводке отдела".into()
+            } else { label };
+            (href, label, false)
+        })
             .or_else(|| {
                 location.pathname.with(|path| path.starts_with("/appeals/")).then(|| {
-                    let query = routes::queue_query(&query);
-                    (format!("{}{query}", routes::APPEALS), "К очереди".into(), true)
+                    if app.role() == Some(Role::Manager) {
+                        (routes::DEPARTMENT_APPEALS.into(), "К журналу обращений".into(), true)
+                    } else {
+                        let query = routes::queue_query(&query);
+                        (format!("{}{query}", routes::APPEALS), "К очереди".into(), true)
+                    }
                 })
             })
     };

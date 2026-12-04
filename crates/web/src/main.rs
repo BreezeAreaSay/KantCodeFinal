@@ -1,27 +1,31 @@
 //! Точка входа интерфейса: общее состояние, оболочка и адреса экранов.
+mod auth;
+mod management;
+
+use dto::{Account, Role, Session};
 use inspector_web_appeal::AppealPanel;
 use inspector_web_home::HomePage;
 use inspector_web_queue::{GlobalModals, QueuePanel};
 use inspector_web_registry::{CompaniesPage, CompanyPage, HousePage, HousesPage};
 use inspector_web_team::{DeadlinesPage, LoadPage};
-use inspector_web_ui::ctx::provide_app;
+use inspector_web_ui::ctx::provide_workspace;
 use inspector_web_visits::VisitsPage;
 use inspector_web_ui::prelude::*;
 use inspector_web_ui::shell::Shell;
 use leptos_router::NavigateOptions;
-use leptos_router::components::{Route, Router, Routes};
+use leptos_router::components::{Redirect, Route, Router, Routes};
 use leptos_router::hooks::{use_navigate, use_params_map, use_query_map};
 use leptos_router::path;
+use management::{AdminHome, DepartmentJournal, ManagerHome};
 
 /// Временная заглушка экрана: пока экран не подключён, показывает его название.
 #[component]
 fn Stub(title: &'static str) -> impl IntoView {
     set_crumbs(move || vec![Crumb::here(title)]);
-    let toaster = use_toaster();
     view! {
         <main class="page">
-            <div class="page__head"><div><h1 class="page__title">{title}</h1><p class="page__sub">"Экран подключается"</p></div></div>
-            <button class="btn" on:click=move |_| toaster.show("Сообщения работают")>"Проверить сообщение"</button>
+            <div class="page__head"><h1 class="page__title">{title}</h1></div>
+            <A href=routes::HOME attr:class="btn">"На главную"</A>
         </main>
     }
 }
@@ -29,8 +33,27 @@ fn Stub(title: &'static str) -> impl IntoView {
 /// «Обращения»: очередь слева, карточка выбранного обращения справа. Номер обращения — в адресе.
 #[component]
 fn AppealsPage() -> impl IntoView {
+    let app = use_app();
     let params = use_params_map();
     let selected = Memo::new(move |_| params.read().get("id").and_then(|v| v.parse::<i64>().ok()));
+    if !app.can_edit_appeals() {
+        let manager = app.role() == Some(Role::Manager);
+        set_crumbs(move || {
+            let mut crumbs = vec![Crumb::link(
+                if manager { "Все обращения" } else { "Администрирование" },
+                if manager { routes::DEPARTMENT_APPEALS } else { routes::HOME },
+            )];
+            if let Some(id) = selected.get() { crumbs.push(Crumb::here(format!("№ {id}"))); }
+            crumbs
+        });
+        return view! {
+            <Show when=move || selected.get().is_some() fallback=move || view! {
+                <Redirect path=if manager { routes::DEPARTMENT_APPEALS } else { routes::HOME }/>
+            }>
+                <div class="work work--read-only"><AppealPanel id=selected/></div>
+            </Show>
+        }.into_any();
+    }
     let query = use_query_map();
     let navigate = use_navigate();
     let filters = move || query.with(routes::queue_query);
@@ -47,34 +70,68 @@ fn AppealsPage() -> impl IntoView {
             <QueuePanel selected=selected on_select=on_select/>
             <AppealPanel id=selected/>
         </div>
+    }.into_any()
+}
+
+#[component]
+fn Workspace(account: Account) -> impl IntoView {
+    let role = account.role;
+    provide_workspace(Some(account));
+    view! {
+        <Shell>
+            <Routes fallback=|| view! { <Stub title="Нет такой страницы"/> }>
+                <Route path=path!("/") view=move || match role {
+                    Role::Inspector => view! { <HomePage/> }.into_any(),
+                    Role::Manager => view! { <ManagerHome/> }.into_any(),
+                    Role::Admin => view! { <AdminHome/> }.into_any(),
+                }/>
+                <Route path=path!("/login") view=|| view! { <Redirect path=routes::HOME/> }/>
+                <Route path=path!("/appeals/:id?") view=AppealsPage/>
+                <Route path=path!("/deadlines") view=DeadlinesPage/>
+                <Route path=path!("/visits") view=VisitsPage/>
+                <Route path=path!("/houses") view=HousesPage/>
+                <Route path=path!("/houses/:id") view=HousePage/>
+                <Route path=path!("/companies") view=CompaniesPage/>
+                <Route path=path!("/companies/:inn") view=CompanyPage/>
+                <Route path=path!("/load") view=move || if role == Role::Manager {
+                    view! { <LoadPage/> }.into_any()
+                } else {
+                    view! { <Stub title="Нагрузка доступна руководителю отдела"/> }.into_any()
+                }/>
+                <Route path=path!("/department/appeals") view=move || if role == Role::Manager {
+                    view! { <DepartmentJournal/> }.into_any()
+                } else {
+                    view! { <Stub title="Журнал отдела доступен руководителю"/> }.into_any()
+                }/>
+            </Routes>
+        </Shell>
+        {(role == Role::Inspector).then(|| view! { <GlobalModals/> })}
+    }
+}
+
+#[component]
+fn SessionGate() -> impl IntoView {
+    let session = use_query(|| (), |_| api::get::<Session>("/api/auth/session"));
+    view! {
+        {move || match (session.data.get(), session.error.get()) {
+            (Some(mut session), _) => match session.account.take() {
+                Some(account) => view! { <Workspace account=account/> }.into_any(),
+                None => view! { <auth::LoginPage session=session/> }.into_any(),
+            },
+            (None, Some(error)) => view! {
+                <main class="signin"><div class="signin__panel">
+                    <ErrorBox message=error.message/>
+                    <button class="btn" on:click=move |_| session.refetch()>"Повторить"</button>
+                </div></main>
+            }.into_any(),
+            _ => view! { <main class="signin"><Loading text="Проверяем вход…"/></main> }.into_any(),
+        }}
     }
 }
 
 #[component]
 fn App() -> impl IntoView {
-    view! {
-        <Router>
-            {
-                provide_app();
-                view! {
-                    <Shell>
-                        <Routes fallback=|| view! { <Stub title="Нет такой страницы"/> }>
-                            <Route path=path!("/") view=HomePage/>
-                            <Route path=path!("/appeals/:id?") view=AppealsPage/>
-                            <Route path=path!("/deadlines") view=DeadlinesPage/>
-                            <Route path=path!("/visits") view=VisitsPage/>
-                            <Route path=path!("/houses") view=HousesPage/>
-                            <Route path=path!("/houses/:id") view=HousePage/>
-                            <Route path=path!("/companies") view=CompaniesPage/>
-                            <Route path=path!("/companies/:inn") view=CompanyPage/>
-                            <Route path=path!("/load") view=LoadPage/>
-                        </Routes>
-                    </Shell>
-                    <GlobalModals/>
-                }
-            }
-        </Router>
-    }
+    view! { <Router><SessionGate/></Router> }
 }
 
 fn main() {

@@ -428,7 +428,7 @@ pub fn DeadlinesPage() -> impl IntoView {
         kind.with(|kind| FILTERS.iter().find(|f| Some(f.1) == kind.as_deref()).map_or(Filter::All, |f| f.0))
     });
     let scope = Memo::new(move |_| {
-        if scope_param.get().as_deref() == Some("all") {
+        if app.inspector.get() == 0 || scope_param.get().as_deref() == Some("all") {
             Scope::All
         } else {
             Scope::Mine

@@ -10,6 +10,7 @@
 mod admin;
 mod app;
 mod appeal;
+mod auth;
 mod companies;
 mod db;
 mod deadlines;
@@ -22,6 +23,7 @@ mod import;
 mod intake;
 mod letters;
 mod load;
+mod management;
 mod meta;
 mod overview;
 mod params;
@@ -39,10 +41,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use axum::Router;
+use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post};
 use inspector_domain::ProblemTypes;
 use tower_http::compression::CompressionLayer;
-use tower_http::cors::{Any, CorsLayer};
 
 use crate::app::{App, AppState};
 use crate::settings::Settings;
@@ -100,15 +102,17 @@ fn router(app: AppState) -> Router {
         .route("/api/load", get(load::load))
         .route("/api/load/suggest", get(load::load_suggest))
         .route("/api/load/apply", post(load::load_apply))
+        .route("/api/management/stats", get(management::stats))
+        .route("/api/management/appeals", get(management::appeals))
         .route("/api/admin/today", post(admin::set_today))
+        .route_layer(from_fn_with_state(app.clone(), auth::authorize))
+        .route("/api/auth/session", get(auth::session))
+        .route("/api/auth/login", post(auth::login))
+        .route("/api/auth/logout", post(auth::logout))
+        .route("/api/auth/esia/start", get(auth::esia_start))
+        .route("/api/auth/esia/callback", get(auth::esia_complete))
         .method_not_allowed_fallback(web::method_not_allowed)
         .fallback(web::fallback)
-        .layer(
-            CorsLayer::new()
-                .allow_origin(Any)
-                .allow_methods(Any)
-                .allow_headers(Any),
-        )
         // интерфейс (wasm) весит несколько мегабайт: сжатие сокращает первую загрузку в 3–4 раза
         .layer(CompressionLayer::new())
         .with_state(app)
@@ -175,6 +179,7 @@ async fn shutdown() {
 
 async fn serve() -> Result<(), String> {
     let app = Arc::new(app(POOL_SIZE)?);
+    auth::init(&app).await.map_err(|e| e.detail)?;
     if let Err(why) = recompute_if_stale(&app).await {
         // без базы сервер всё равно поднимается: запросы ответят ошибкой, пока она не появится
         tracing::warn!("состояние обращений при запуске не проверено: {why}");
@@ -204,6 +209,7 @@ async fn serve() -> Result<(), String> {
 async fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         None | Some("serve") if args.len() <= 1 => serve().await,
+        Some("auth-user") => auth::create_user(&app(1)?, &args[1..]).await,
         Some("worker") => {
             let flags = &args[1..];
             if let Some(unknown) = flags

@@ -167,7 +167,7 @@ pub fn LoadPage() -> impl IntoView {
         if moves.is_empty() {
             return;
         }
-        let body = LoadApplyBody { moves, author: Some(app.inspector.get_untracked()) };
+        let body = LoadApplyBody { moves, author: None };
         apply.run(async move { api::post::<LoadApplyResponse, _>("/api/load/apply", &body).await }, move |done| {
             apply.toaster.show(format!("Передано {}", format::count(done.moved, format::APPEALS)));
             list_open.try_set(false);
