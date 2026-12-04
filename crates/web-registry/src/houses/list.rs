@@ -77,6 +77,7 @@ fn HotCard(rows: Vec<dto::HotHouseRow>) -> impl IntoView {
         }
         .into_any();
     }
+    let here = routes::here();
     view! {
         <section class="card">
             <div class="card__head">
@@ -92,9 +93,9 @@ fn HotCard(rows: Vec<dto::HotHouseRow>) -> impl IntoView {
                     <tbody>
                         {rows.into_iter().map(|h| view! {
                             <tr>
-                                <td><A href=routes::house(h.house_id) attr:class="reg-go">{format::address_short(&h.address)}</A></td>
+                                <td><A href=move || routes::with_back(&routes::house(h.house_id), &here.get()) attr:class="reg-go">{format::address_short(&h.address)}</A></td>
                                 <td>{match (h.uk_inn, h.uk_name) {
-                                    (Some(inn), Some(name)) => view! { <A href=routes::company(&inn) attr:class="reg-link">{format::company_short(&name)}</A> }.into_any(),
+                                    (Some(inn), Some(name)) => view! { <A href=move || routes::with_back(&routes::company(&inn), &here.get()) attr:class="reg-link">{format::company_short(&name)}</A> }.into_any(),
                                     (None, Some(name)) => view! { <span class="secondary">{format::company_short(&name)}</span> }.into_any(),
                                     _ => view! { <span class="muted">"не найдена"</span> }.into_any(),
                                 }}</td>
@@ -132,6 +133,7 @@ fn FoundCard(found: Found, stale: bool) -> impl IntoView {
     } else {
         format::count(n as i64, format::HOUSES)
     };
+    let here = routes::here();
     view! {
         <section class="card" class:is-stale=stale>
             <div class="card__head">
@@ -144,7 +146,7 @@ fn FoundCard(found: Found, stale: bool) -> impl IntoView {
                     <tbody>
                         {items.into_iter().map(|h| view! {
                             <tr>
-                                <td><A href=routes::house(h.id) attr:class="reg-go">{format::address_short(&h.address)}</A></td>
+                                <td><A href=move || routes::with_back(&routes::house(h.id), &here.get()) attr:class="reg-go">{format::address_short(&h.address)}</A></td>
                                 <td class="secondary">{match filled(&h.territory) {
                                     Some(t) => quotes(&t).into_any(),
                                     None => dash(),

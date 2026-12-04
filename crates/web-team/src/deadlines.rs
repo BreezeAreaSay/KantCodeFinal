@@ -4,7 +4,7 @@ use chrono::{Datelike, Days, NaiveDate};
 use dto::{DeadlineItem, DeadlineKind, DeadlinesQuery, DeadlinesResponse};
 use inspector_web_ui::prelude::*;
 use leptos_router::NavigateOptions;
-use leptos_router::hooks::query_signal_with_options;
+use leptos_router::hooks::{query_signal_with_options, use_query_map};
 
 /// Сколько сроков берём: календарю нужны все сроки периода, у отдела за 30 дней их около шестисот.
 const LIMIT: u32 = 3000;
@@ -28,6 +28,23 @@ enum Pick {
     Day(NaiveDate),
 }
 
+impl std::str::FromStr for Pick {
+    type Err = chrono::ParseError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        if value == "late" { Ok(Self::Late) } else { value.parse().map(Self::Day) }
+    }
+}
+
+impl std::fmt::Display for Pick {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Late => f.write_str("late"),
+            Self::Day(day) => day.fmt(f),
+        }
+    }
+}
+
 /// Фильтр по виду срока.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Filter {
@@ -38,12 +55,12 @@ enum Filter {
     Prescription,
 }
 
-const FILTERS: [(Filter, &str, &str); 5] = [
-    (Filter::All, "Все сроки", "calendar-clock"),
-    (Filter::Reply, "Ответы заявителям", "message-square-text"),
-    (Filter::Uk, "Ответы УК", "mail"),
-    (Filter::Knm, "Проверки по обращениям", "flag"),
-    (Filter::Prescription, "Предписания", "map-pinned"),
+const FILTERS: [(Filter, &str, &str, &str); 5] = [
+    (Filter::All, "", "Все сроки", "calendar-clock"),
+    (Filter::Reply, "reply", "Ответы заявителям", "message-square-text"),
+    (Filter::Uk, "uk", "Ответы УК", "mail"),
+    (Filter::Knm, "inspection", "Проверки по обращениям", "flag"),
+    (Filter::Prescription, "prescription", "Предписания", "map-pinned"),
 ];
 
 impl Filter {
@@ -151,13 +168,14 @@ fn street_short(address: &str) -> String {
 
 /// Строка срока в одну линию: ведёт в обращение, а срок по предписанию — в дом.
 /// `short` — строка внутри свёрнутой группы: адрес короче, вид срока уже назван в заголовке группы.
-fn deadline_row(app: App, item: DeadlineItem, with_owner: bool, short: bool) -> impl IntoView {
+fn deadline_row(app: App, item: DeadlineItem, with_owner: bool, short: bool, back: &str) -> impl IntoView + use<> {
     let (icon, kind, _) = kind_view(item.kind);
     let days = i64::from(item.days);
     let href = item
         .appeal_id
         .map(routes::appeal)
-        .or(item.house_id.map(routes::house));
+        .or(item.house_id.map(routes::house))
+        .map(|href| routes::with_back(&href, back));
     let owner = if with_owner {
         item.assignee.map(|id| app.inspector_name(id))
     } else {
@@ -207,7 +225,8 @@ fn calendar(
     today: NaiveDate,
     until: NaiveDate,
     filter: Filter,
-    pick: RwSignal<Option<Pick>>,
+    pick: Memo<Option<Pick>>,
+    set_pick: SignalSetter<Option<Pick>>,
 ) -> impl IntoView + use<> {
     let mut counts: std::collections::HashMap<NaiveDate, i64> = std::collections::HashMap::new();
     let mut late = 0i64;
@@ -243,7 +262,7 @@ fn calendar(
                     data-l=level
                     title=title
                     aria-pressed=move || (pick.get() == Some(Pick::Day(d))).to_string()
-                    on:click=move |_| pick.update(|p| *p = if *p == Some(Pick::Day(d)) { None } else { Some(Pick::Day(d)) })
+                    on:click=move |_| set_pick.set((pick.get_untracked() != Some(Pick::Day(d))).then_some(Pick::Day(d)))
                 >
                     <span class="cell__d">{label}</span>
                     {hot.then(|| view! { <span class="cell__hot" title="Срок сегодня или завтра"></span> })}
@@ -260,7 +279,7 @@ fn calendar(
                 view! {
                     <button class="cal__late is-hot"
                         aria-pressed=move || (pick.get() == Some(Pick::Late)).to_string()
-                        on:click=move |_| pick.update(|p| *p = if *p == Some(Pick::Late) { None } else { Some(Pick::Late) })>
+                        on:click=move |_| set_pick.set((pick.get_untracked() != Some(Pick::Late)).then_some(Pick::Late))>
                         <Icon name="circle-alert" class="icon--s"/>"Просрочено"<b>{format::number(late)}</b>
                     </button>
                 }.into_any()
@@ -274,7 +293,7 @@ fn calendar(
             <div class="cal__foot">
                 "меньше"<i></i><i></i><i></i><i></i><i></i>"больше"
                 <Show when=move || pick.get().is_some()>
-                    <button class="cal__reset" on:click=move |_| pick.set(None)>"все дни"</button>
+                    <button class="cal__reset" on:click=move |_| set_pick.set(None)>"все дни"</button>
                 </Show>
             </div>
         </section>
@@ -289,7 +308,8 @@ fn day_block(
     today: NaiveDate,
     with_owner: bool,
     open: RwSignal<Vec<String>>,
-) -> impl IntoView {
+    back: &str,
+) -> impl IntoView + use<> {
     let tomorrow = today + Days::new(1);
     let (title, note, late) = match key {
         Pick::Late => ("Просрочено".to_string(), None, true),
@@ -310,7 +330,7 @@ fn day_block(
         .into_iter()
         .map(|(kind, xs)| {
             if xs.len() < 3 {
-                return xs.into_iter().map(|it| view! { <li>{deadline_row(app, it, with_owner, false)}</li> }).collect_view().into_any();
+                return xs.into_iter().map(|it| view! { <li>{deadline_row(app, it, with_owner, false, back)}</li> }).collect_view().into_any();
             }
             let (icon, _, forms) = kind_view(kind);
             let id = format!("{key:?}|{}", kind_view(kind).1);
@@ -321,6 +341,14 @@ fn day_block(
             let head = format::count(xs.len() as i64, forms);
             let id_open = id.clone();
             let is_open = Memo::new(move |_| open.with(|o| o.contains(&id_open)));
+            let separator = if back.contains('?') { '&' } else { '?' };
+            let group = api::query_string(&std::collections::BTreeMap::from([("group", &id)]));
+            let group = group.trim_start_matches('?');
+            let back = if back.split(['?', '&']).any(|part| part == group) {
+                back.to_owned()
+            } else {
+                format!("{back}{separator}{group}")
+            };
             view! {
                 <li class="group" class:is-open=is_open>
                     <button class="drow group__toggle" aria-expanded=move || is_open.get().to_string()
@@ -336,7 +364,7 @@ fn day_block(
                     </button>
                     <Show when=move || is_open.get()>
                         <ul class="group__items">
-                            {xs.clone().into_iter().map(|it| view! { <li>{deadline_row(app, it, with_owner, true)}</li> }).collect_view()}
+                            {xs.clone().into_iter().map(|it| view! { <li>{deadline_row(app, it, with_owner, true, &back)}</li> }).collect_view()}
                         </ul>
                     </Show>
                 </li>
@@ -393,6 +421,12 @@ pub fn DeadlinesPage() -> impl IntoView {
     };
     let (scope_param, set_scope_param) = query_signal_with_options::<String>("scope", stay());
     let (days_param, set_days_param) = query_signal_with_options::<i32>("days", stay());
+    let (pick, set_pick) = query_signal_with_options::<Pick>("day", stay());
+    let (kind, set_kind) = query_signal_with_options::<String>("kind", stay());
+    let here = routes::here();
+    let filter = Memo::new(move |_| {
+        kind.with(|kind| FILTERS.iter().find(|f| Some(f.1) == kind.as_deref()).map_or(Filter::All, |f| f.0))
+    });
     let scope = Memo::new(move |_| {
         if scope_param.get().as_deref() == Some("all") {
             Scope::All
@@ -424,14 +458,14 @@ pub fn DeadlinesPage() -> impl IntoView {
         },
     );
 
-    // выбор дня и вида не переживает смену области и периода: там другие сроки
-    let pick = RwSignal::new(None::<Pick>);
-    let filter = RwSignal::new(Filter::All);
-    let open = RwSignal::new(Vec::<String>::new());
-    Effect::new(move |_| {
-        let _ = (scope.get(), period.get());
-        pick.set(None);
-        open.set(Vec::new());
+    let query = use_query_map();
+    let open = RwSignal::new(query.with_untracked(|q| q.get("group").into_iter().collect::<Vec<_>>()));
+    Effect::new(move |previous: Option<(Scope, i32)>| {
+        let current = (scope.get(), period.get());
+        if previous.is_some_and(|previous| previous != current) {
+            open.set(Vec::new());
+        }
+        current
     });
 
     let summary = move || {
@@ -464,7 +498,15 @@ pub fn DeadlinesPage() -> impl IntoView {
                     on_pick=Callback::new(move |s| set_scope_param.set((s == Scope::All).then(|| "all".to_string())))/>
                 <Switch label="На сколько дней вперёд" value=period
                     options=PERIODS.iter().map(|d| (*d, format::count(i64::from(*d), format::DAYS))).collect()
-                    on_pick=Callback::new(move |d| set_days_param.set((d != DEFAULT_PERIOD).then_some(d)))/>
+                    on_pick=Callback::new(move |d| {
+                        set_days_param.set((d != DEFAULT_PERIOD).then_some(d));
+                        if let Some(Pick::Day(day)) = pick.get_untracked()
+                            && let Some(today) = app.today()
+                            && (day - today).num_days() > i64::from(d)
+                        {
+                            set_pick.set(None);
+                        }
+                    })/>
             </div>
 
             // обновить не удалось: прежний список остаётся на месте, ошибка — над ним
@@ -472,11 +514,6 @@ pub fn DeadlinesPage() -> impl IntoView {
                 <div style="margin-bottom:16px"><ErrorBox message=e.message/></div>
             })}
             {move || match (deadlines.data.get(), deadlines.error.get()) {
-                (Some(data), _) if data.items.is_empty() => view! {
-                    <div class="card" class:is-stale=move || deadlines.loading.get()>
-                        <EmptyState>{format!("Сроков в ближайшие {} нет", format::count(i64::from(period.get_untracked()), format::DAYS))}</EmptyState>
-                    </div>
-                }.into_any(),
                 (Some(data), _) => {
                     let today = app.today().unwrap_or(data.today);
                     let with_owner = scope.get_untracked() == Scope::All;
@@ -489,7 +526,7 @@ pub fn DeadlinesPage() -> impl IntoView {
                     view! {
                         <div class="dl" class:is-stale=move || deadlines.loading.get()>
                             <aside class="dl__side">
-                                {move || calendar(&items_cal, today, until, filter.get(), pick)}
+                                {move || calendar(&items_cal, today, until, filter.get(), pick, set_pick)}
                                 {
                                     let items = items_kinds;
                                     move || {
@@ -497,11 +534,11 @@ pub fn DeadlinesPage() -> impl IntoView {
                                         let in_day: Vec<&DeadlineItem> = items.iter().filter(|i| p.is_none_or(|p| pick_of(i, today) == p)).collect();
                                         view! {
                                             <section class="card kinds" aria-label="Вид срока">
-                                                {FILTERS.iter().map(|&(f, label, icon)| {
+                                                {FILTERS.iter().map(|&(f, key, label, icon)| {
                                                     let n = in_day.iter().filter(|i| f.takes(i.kind)).count() as i64;
                                                     view! {
                                                         <button aria-pressed=move || (filter.get() == f).to_string() disabled=n == 0 && f != Filter::All
-                                                            on:click=move |_| filter.set(f)>
+                                                            on:click=move |_| set_kind.set((!key.is_empty()).then(|| key.to_string()))>
                                                             <Icon name=icon/>{label}<b>{format::number(n)}</b>
                                                         </button>
                                                     }
@@ -523,9 +560,15 @@ pub fn DeadlinesPage() -> impl IntoView {
                                         }
                                     }
                                     if days.is_empty() {
-                                        return view! { <div class="card"><EmptyState>"На этот день сроков этого вида нет"</EmptyState></div> }.into_any();
+                                        let message = match p {
+                                            Some(Pick::Day(day)) => format!("На {} сроков этого вида нет", format::date_words(day)),
+                                            Some(Pick::Late) => "Просроченных сроков этого вида нет".into(),
+                                            None => "На выбранный период сроков этого вида нет".into(),
+                                        };
+                                        return view! { <div class="card"><EmptyState>{message}</EmptyState></div> }.into_any();
                                     }
-                                    days.into_iter().map(|(k, xs)| day_block(app, k, xs, today, with_owner, open)).collect_view().into_any()
+                                    let back = here.get();
+                                    days.into_iter().map(|(k, xs)| day_block(app, k, xs, today, with_owner, open, &back)).collect_view().into_any()
                                 }}
                                 {cut.then(|| view! {
                                     <p class="due-more">
