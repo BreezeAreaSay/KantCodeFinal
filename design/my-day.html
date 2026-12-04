@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Мой день · макет</title>
+  <link rel="stylesheet" href="styles/tokens.css">
+  <link rel="stylesheet" href="styles/app.css">
+</head>
+<body data-active="my-day" data-crumbs="Мой день">
+<div class="app">
+  <aside class="rail" id="rail"></aside>
+  <div class="main">
+    <header class="topbar" id="topbar"></header>
+    <main class="page">
+
+      <div class="page__head">
+        <div>
+          <h1 class="page__title">Мой день</h1>
+          <p class="page__sub">Инспектор 1 · сначала то, что нельзя отложить</p>
+        </div>
+        <span class="spacer"></span>
+        <button class="btn"><svg class="icon"><use href="#i-upload"/></svg>Загрузить выгрузку</button>
+        <button class="btn btn--primary"><svg class="icon"><use href="#i-plus"/></svg>Новое обращение</button>
+      </div>
+
+      <!-- четыре числа: что у меня в работе -->
+      <section class="grid grid--kpi" aria-label="Мои обращения">
+        <div class="card stat">
+          <div class="stat__label">В работе</div>
+          <div class="stat__row"><span class="stat__value">21</span><span class="stat__aside" title="Во всём отделе">468</span></div>
+          <div class="stat__sub">у меня · в отделе</div>
+        </div>
+        <div class="card stat">
+          <div class="stat__label"><span class="dot dot--critical"></span>Срочные</div>
+          <div class="stat__row"><span class="stat__value">8</span></div>
+          <div class="stat__sub">авария, угроза жизни или нет услуги</div>
+        </div>
+        <div class="card stat">
+          <div class="stat__label"><span class="dot dot--warning"></span>Ответить за 5 дней</div>
+          <div class="stat__row"><span class="stat__value">7</span></div>
+          <div class="stat__sub">ближайший срок — завтра, 18 ноября</div>
+        </div>
+        <div class="card stat">
+          <div class="stat__label"><span class="dot dot--good"></span>Срок вышел</div>
+          <div class="stat__row"><span class="stat__value">0</span><span class="stat__aside" title="Во всём отделе">15</span></div>
+          <div class="stat__sub">у меня · в отделе</div>
+        </div>
+      </section>
+
+      <div class="grid grid--2-1" style="margin-top:16px; align-items:start">
+        <!-- взять сейчас -->
+        <section class="card">
+          <div class="card__head"><h2 class="card__title">Взять сейчас</h2><span class="card__note">первые пять из очереди: тяжесть, норматив, срок ответа</span></div>
+          <ul class="rows" style="margin-top:12px">
+            <li><a class="row" href="appeal.html">
+              <div class="row__title"><span class="dot dot--critical"></span><span>Нет отопления</span></div>
+              <div class="row__meta">ул. Кирова, 59 · УК «УЮТ» · норматив — сутки, прошло 28 дней</div>
+              <div class="row__side"><span class="chip chip--serious">ответить за 2 дня</span><svg class="icon"><use href="#i-chevron-right"/></svg></div>
+            </a></li>
+            <li><a class="row" href="appeal.html">
+              <div class="row__title"><span class="dot dot--critical"></span><span>Протечка кровли</span></div>
+              <div class="row__meta">ул. Ленинградская, 8 · УК «БалтДом» · норматив — сутки, прошло 28 дней</div>
+              <div class="row__side"><span class="chip chip--serious">ответить за 2 дня</span><svg class="icon"><use href="#i-chevron-right"/></svg></div>
+            </a></li>
+            <li><a class="row" href="appeal.html">
+              <div class="row__title"><span class="dot dot--critical"></span><span>Прорыв трубы или затопление</span></div>
+              <div class="row__meta">ул. Лесная, 2 · УК не найдена · норматив — немедленно, прошло 29 дней</div>
+              <div class="row__side"><span class="chip chip--critical">ответить завтра</span><svg class="icon"><use href="#i-chevron-right"/></svg></div>
+            </a></li>
+            <li><a class="row" href="appeal.html">
+              <div class="row__title"><span class="dot dot--critical"></span><span>Нет отопления</span></div>
+              <div class="row__meta">ул. Сергеева, 51 · УК «ЖЭУ 7 сервис» · норматив — сутки, прошло 26 дней</div>
+              <div class="row__side"><span class="chip chip--warning">ответить за 4 дня</span><svg class="icon"><use href="#i-chevron-right"/></svg></div>
+            </a></li>
+            <li><a class="row" href="appeal.html">
+              <div class="row__title"><span class="dot dot--critical"></span><span>Прорыв трубы или затопление</span></div>
+              <div class="row__meta">пр-кт Победы, 126 · УК «Вагоностроитель» · норматив — немедленно, прошло 27 дней</div>
+              <div class="row__side"><span class="chip chip--warning">ответить за 3 дня</span><svg class="icon"><use href="#i-chevron-right"/></svg></div>
+            </a></li>
+          </ul>
+          <div class="card__foot"><a class="linkmore" href="appeal.html">Вся очередь — 21 обращение<svg class="icon icon--s"><use href="#i-arrow-right"/></svg></a></div>
+        </section>
+
+        <!-- сегодня -->
+        <section class="stack">
+          <div class="card">
+            <div class="card__head"><h2 class="card__title">Сегодня</h2></div>
+            <ul class="rows" style="margin-top:12px">
+              <li><a class="row" href="#">
+                <div class="row__title"><svg class="icon muted"><use href="#i-route"/></svg><span>6 выездов</span></div>
+                <div class="row__meta" style="padding-left:25px">проверки предписаний · около 19 км</div>
+                <div class="row__side"><svg class="icon"><use href="#i-chevron-right"/></svg></div>
+              </a></li>
+              <li><a class="row" href="#">
+                <div class="row__title"><svg class="icon muted"><use href="#i-calendar-clock"/></svg><span>1 срок завтра</span></div>
+                <div class="row__meta" style="padding-left:25px">ответ заявителю · ул. Лесная, 2</div>
+                <div class="row__side"><svg class="icon"><use href="#i-chevron-right"/></svg></div>
+              </a></li>
+              <li><a class="row" href="#">
+                <div class="row__title"><svg class="icon muted"><use href="#i-mail"/></svg><span>Запросов в УК нет</span></div>
+                <div class="row__meta" style="padding-left:25px">ответы появятся здесь</div>
+                <div class="row__side"><svg class="icon"><use href="#i-chevron-right"/></svg></div>
+              </a></li>
+            </ul>
+          </div>
+        </section>
+      </div>
+
+      <!-- поток: как в панелях министерства -->
+      <div class="grid grid--2-1" style="margin-top:16px">
+      <section class="card">
+        <div class="card__head">
+          <h2 class="card__title">Поступления по дням</h2><span class="card__note">темы жилищного надзора, вся область</span>
+          <span class="spacer"></span>
+          <div class="legend"><span><i></i>19 окт — 17 ноя</span><span><i class="muted"></i>год назад</span></div>
+        </div>
+        <div class="card__body">
+          <div class="stat__row" style="margin:0 0 14px"><span class="stat__value" id="total"></span>
+            <span class="delta"><svg class="icon icon--s"><use href="#i-arrow-up-right"/></svg><span id="delta"></span></span></div>
+          <div class="chart" id="chart"></div>
+        </div>
+      </section>
+        <section class="card">
+            <div class="card__head"><h2 class="card__title">Где жалуются разные жильцы</h2><span class="card__note">за 90 дней</span></div>
+            <div class="card__body">
+              <div class="meters">
+                <div><div class="meter__top"><a class="meter__name" href="#">ул. Старшины Дадаева, 71</a><span class="meter__value">8 жильцов</span></div>
+                  <div class="meter__track"><div class="meter__fill" style="width:100%"></div></div><div class="meter__sub">11 обращений · «Мой Дом-1»</div></div>
+                <div><div class="meter__top"><a class="meter__name" href="#">ул. Ростовская, 15</a><span class="meter__value">6</span></div>
+                  <div class="meter__track"><div class="meter__fill" style="width:75%"></div></div><div class="meter__sub">23 обращения · «УК Сервис»</div></div>
+                <div><div class="meter__top"><a class="meter__name" href="#">ул. Мариупольская, 2–12</a><span class="meter__value">5</span></div>
+                  <div class="meter__track"><div class="meter__fill" style="width:62.5%"></div></div><div class="meter__sub">9 обращений · «ЖЭУ № 7»</div></div>
+                <div><div class="meter__top"><a class="meter__name" href="#">Советский пр-кт, 238А</a><span class="meter__value">5</span></div>
+                  <div class="meter__track"><div class="meter__fill" style="width:62.5%"></div></div><div class="meter__sub">6 обращений · «Лучший дом в Центральном районе»</div></div>
+                <div><div class="meter__top"><a class="meter__name" href="#">Московский пр-кт, 29–37</a><span class="meter__value">5</span></div>
+                  <div class="meter__track"><div class="meter__fill" style="width:62.5%"></div></div><div class="meter__sub">5 обращений · «УКЛР»</div></div>
+              </div>
+            </div>
+        </section>
+      </div>
+
+    </main>
+  </div>
+</div>
+<script src="icons.js"></script>
+<script src="shell.js"></script>
+<script src="chart.js"></script>
+<script>
+  const now = [59,27,33,21,25,11,15,17,26,16,32,20,13,13,24,15,18,24,12,15,14,14,21,15,22,21,16,11,21,8];
+  const before = [10,17,8,9,4,13,11,7,15,18,11,22,20,13,7,4,10,19,14,13,14,8,14,14,18,13,14,9,11,17];
+  const days = now.map((_, i) => { const d = new Date(2026, 9, 19 + i); return d.getDate() + " " + ["янв","фев","мар","апр","мая","июн","июл","авг","сен","окт","ноя","дек"][d.getMonth()]; });
+  const sum = (a) => a.reduce((s, v) => s + v, 0);
+  document.getElementById("total").textContent = sum(now);
+  document.getElementById("delta").textContent = "на " + Math.round((sum(now) / sum(before) - 1) * 100) + " % больше, чем год назад (" + sum(before) + ")";
+  window.chart = dayChart(document.getElementById("chart"), { days, now, before, labelNow: "в этом году", labelBefore: "год назад" });
+</script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+/* «Сроки» и «Нагрузка»: классы только этих двух экранов. Цвета и размеры — из tokens.css. */
+
+/* ---------- нагрузка: специалисты (перенесено из макета load.html) ---------- */
+.load { display: grid; grid-template-columns: 172px minmax(0, 1fr) 56px 76px 76px 92px; gap: 0 20px; align-items: center; }
+.load__h { color: var(--text-3); font-size: 12.5px; padding: 0 0 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.load .r { text-align: right; font-variant-numeric: tabular-nums; }
+.load .meter__track { margin-top: 0; }
+.load b { font-weight: 500; }
+.you { margin-left: 8px; height: 20px; padding: 0 7px; }
+
+/* строка специалиста: столбцы те же, что у заголовка; щелчок раскрывает его обращения */
+.load__row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; margin: 0 -20px; padding: 0 20px; cursor: pointer; }
+.load__row:hover { background: var(--surface-2); }
+.load__row > * { display: flex; align-items: center; min-width: 0; padding: 11px 0; border-bottom: 1px solid var(--border); }
+.load__row > .r { justify-content: flex-end; }
+.load__row .meter__track { flex: 1; }
+.load__name { gap: 8px; border: 0; border-bottom: 1px solid var(--border); background: none; text-align: left; cursor: pointer; }
+.load__name .icon { color: var(--text-3); transition: transform .12s; }
+.load__name[aria-expanded="true"] .icon { transform: rotate(90deg); }
+.load__name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.load__name .you { margin-left: 0; }
+
+/* раскрытая строка: первые обращения специалиста */
+.load__detail { grid-column: 1 / -1; margin: 0 -20px; background: var(--bg); border-bottom: 1px solid var(--border); }
+.load__detail .row { padding-left: 42px; }
+.load__detail .state { padding: 20px; }
+.load__more { padding: 10px 20px 12px 42px; border-top: 1px solid var(--border); color: var(--text-3); font-size: 12.5px; }
+
+/* окно «Что кому передать»: одна таблица, группы «от кого → кому» */
+.moves th:first-child, .moves td:first-child { padding-left: 0; }
+.moves th:last-child, .moves td:last-child { padding-right: 0; }
+.moves__group th { padding-top: 18px; color: var(--text); font-size: 13px; }
+.moves__arrow { margin: 0 8px; color: var(--text-3); }
+.moves__count { margin-left: 10px; color: var(--text-3); font-weight: 400; }
+.moves tbody tr.moves__group:hover { background: none; }
+
+/* ---------- сроки: вид срока, адрес и суть, плашка срока ---------- */
+.day__title .dot { display: inline-block; margin-right: 8px; vertical-align: 1px; }
+.due { display: grid; grid-template-columns: 184px minmax(0, 1fr) auto; gap: 2px 16px; align-items: center; padding: 12px 20px; }
+a.due:hover { background: var(--surface-2); }
+.due__kind { grid-row: 1 / span 2; }
+.due__kind .icon { color: var(--text-3); }
+.due__title { grid-column: 2; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.due__meta { grid-column: 2; color: var(--text-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.due__meta .tag-demo { margin-left: 6px; }
+.due__side { grid-row: 1 / span 2; grid-column: 3; display: flex; align-items: center; gap: 10px; color: var(--text-3); }
+.due-more { margin-top: 16px; color: var(--text-3); font-size: 12.5px; text-align: center; }

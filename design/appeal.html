@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Обращения · макет</title>
+  <link rel="stylesheet" href="styles/tokens.css">
+  <link rel="stylesheet" href="styles/app.css">
+</head>
+<body data-active="appeals" data-crumbs="Обращения > № 45040">
+<div class="app">
+  <aside class="rail" id="rail"></aside>
+  <div class="main">
+    <header class="topbar" id="topbar"></header>
+    <div class="work">
+
+      <!-- очередь: одна строка — одно решение. Балл и список причин ушли в карточку. -->
+      <aside class="queue" aria-label="Очередь">
+        <div class="queue__head">
+          <div class="queue__title">Очередь <small>21 обращение</small><span class="spacer"></span>
+            <button class="iconbtn" title="Новое обращение"><svg class="icon"><use href="#i-plus"/></svg></button></div>
+          <div class="filters" role="group" aria-label="Что показывать">
+            <button class="filter" aria-pressed="true">Мои <b>21</b></button>
+            <button class="filter" aria-pressed="false">Срочные <b>8</b></button>
+            <button class="filter" aria-pressed="false">Срок до 5 дней <b>7</b></button>
+            <button class="filter" aria-pressed="false">Ждём УК <b>0</b></button>
+            <button class="filter" aria-pressed="false">Весь отдел</button>
+          </div>
+        </div>
+        <ul class="queue__list">
+          <li class="qrow" aria-current="true">
+            <div class="qrow__title"><span class="dot dot--critical" title="Авария или угроза жизни"></span><span>Нет отопления</span></div>
+            <div class="qrow__due qrow__due--hot">2 дня</div>
+            <div class="qrow__addr">ул. Кирова, 59</div>
+            <div class="qrow__why">Норматив — сутки, прошло 28 дней</div>
+          </li>
+          <li class="qrow">
+            <div class="qrow__title"><span class="dot dot--critical"></span><span>Протечка кровли</span></div>
+            <div class="qrow__due qrow__due--hot">2 дня</div>
+            <div class="qrow__addr">ул. Ленинградская, 8</div>
+            <div class="qrow__why"><span class="qrow__state"><svg class="icon icon--s"><use href="#i-send"/></svg>Запрос в УК отправлен 14.11 · ждём до 19.11</span></div>
+          </li>
+          <li class="qrow">
+            <div class="qrow__title"><span class="dot dot--critical"></span><span>Нет отопления</span></div>
+            <div class="qrow__due">4 дня</div>
+            <div class="qrow__addr">ул. Сергеева, 51</div>
+            <div class="qrow__why">Норматив — сутки, прошло 26 дней</div>
+          </li>
+          <li class="qrow">
+            <div class="qrow__title"><span class="dot dot--critical"></span><span>Прорыв трубы или затопление</span></div>
+            <div class="qrow__due qrow__due--hot">завтра</div>
+            <div class="qrow__addr">ул. Лесная, 2</div>
+            <div class="qrow__why">Управляющая компания не найдена</div>
+          </li>
+          <li class="qrow">
+            <div class="qrow__title"><span class="dot dot--critical"></span><span>Прорыв трубы или затопление</span></div>
+            <div class="qrow__due">3 дня</div>
+            <div class="qrow__addr">пр-кт Победы, 126</div>
+            <div class="qrow__why">Норматив — немедленно, прошло 27 дней</div>
+          </li>
+          <li class="qrow">
+            <div class="qrow__title"><span class="dot dot--critical"></span><span>Угроза обрушения</span></div>
+            <div class="qrow__due">12 дней</div>
+            <div class="qrow__addr">ул. Октябрьская, 43</div>
+            <div class="qrow__why">Норматив — сутки, прошло 18 дней</div>
+          </li>
+          <li class="qrow">
+            <div class="qrow__title"><span class="dot dot--critical"></span><span>Протечка кровли</span></div>
+            <div class="qrow__due">26 дней</div>
+            <div class="qrow__addr">ул. Кирова, 61</div>
+            <div class="qrow__why">По дому действует предписание по кровле</div>
+          </li>
+          <li class="qrow">
+            <div class="qrow__title"><span class="dot dot--serious" title="Нет услуги"></span><span>Не работает лифт</span></div>
+            <div class="qrow__due">25 дней</div>
+            <div class="qrow__addr">ул. Фортовая Дорога</div>
+            <div class="qrow__why">Номер дома не указан</div>
+          </li>
+          <li class="qrow">
+            <div class="qrow__title"><span class="dot"></span><span>Кровля</span></div>
+            <div class="qrow__due">3 дня</div>
+            <div class="qrow__addr">ул. Ленинградская, 8</div>
+            <div class="qrow__why">По дому уже отправлен запрос в УК</div>
+          </li>
+          <li class="qrow">
+            <div class="qrow__title"><span class="dot"></span><span>Нужен ремонт дома или подъезда</span></div>
+            <div class="qrow__due">3 дня</div>
+            <div class="qrow__addr">ул. Октябрьская, 49</div>
+            <div class="qrow__why">Срок ответа заявителю — 20 ноября</div>
+          </li>
+          <li class="qrow">
+            <div class="qrow__title"><span class="dot"></span><span>Внутридомовые коммуникации</span></div>
+            <div class="qrow__due">11 дней</div>
+            <div class="qrow__addr">наб. Адмирала Трибуца, 37</div>
+            <div class="qrow__why">Содержание дома</div>
+          </li>
+        </ul>
+      </aside>
+
+      <!-- обращение -->
+      <section class="detail">
+        <div class="detail__in">
+          <header class="detail__head">
+            <div class="detail__over"><span>Обращение № 45040</span><span>·</span><span>ПОС</span><span>·</span><span>поступило 20 октября</span></div>
+            <h1 class="detail__title">Нет отопления</h1>
+            <div class="detail__meta">
+              <span class="chip chip--critical"><span class="dot dot--critical"></span>авария или угроза жизни</span>
+              <span class="chip chip--serious"><svg class="icon icon--s"><use href="#i-clock"/></svg>ответить до 19 ноября · 2 дня</span>
+              <a href="#">ул. Кирова, 59</a>
+            </div>
+          </header>
+
+          <div class="stack" style="gap:24px">
+            <!-- одно главное действие -->
+            <div class="next">
+              <div class="next__text">
+                <div class="next__label">Следующий шаг</div>
+                <div class="next__what">Запросить управляющую компанию «УЮТ»</div>
+                <div class="next__why">Письмо готово: без имени и телефона заявителя. Ответ — три рабочих дня.</div>
+              </div>
+              <button class="btn" title="Информационное письмо, ответ заявителю, проверка, передать, закрыть">Другое действие<svg class="icon icon--s"><use href="#i-chevron-down"/></svg></button>
+              <button class="btn btn--primary btn--l"><svg class="icon"><use href="#i-mail"/></svg>Открыть письмо</button>
+            </div>
+
+            <!-- путь обращения вместо двух плашек статусов -->
+            <ol class="steps" aria-label="Путь обращения">
+              <li class="step step--done"><b>Поступило</b>20 октября</li>
+              <li class="step step--now"><b>Запрос в УК</b>не отправлен</li>
+              <li class="step"><b>Ответ УК</b>3 рабочих дня</li>
+              <li class="step"><b>Ответ заявителю</b>до 19 ноября</li>
+              <li class="step"><b>Закрыто</b></li>
+            </ol>
+
+            <div>
+              <div class="block__title">Что пишет заявитель</div>
+              <div class="quote">С 16 октября батареи в квартире еле тёплые, к вечеру остывают совсем. В управляющую компанию звонили трижды, заявку приняли, слесарь так и не пришёл. В квартире 15 градусов, у нас маленький ребёнок. Просим принять меры.</div>
+            </div>
+
+            <div>
+              <div class="block__title">Почему оно первое в очереди</div>
+              <ul class="why">
+                <li><span class="why__pts">+60</span><span>Нет отопления — авария или угроза жизни</span></li>
+                <li><span class="why__pts">+20</span><span>Норматив устранения — сутки, а прошло уже 28 дней</span></li>
+                <li><span class="why__pts">+20</span><span>До срока ответа заявителю 2 дня</span></li>
+              </ul>
+              <button class="more">Ещё 3 причины и норматив<svg class="icon icon--s"><use href="#i-chevron-down"/></svg></button>
+            </div>
+          </div>
+
+          <!-- дом: только то, что нужно для решения -->
+          <aside class="side" aria-label="Дом">
+            <div class="note note--info">
+              <svg class="icon"><use href="#i-info"/></svg>
+              <div><b>По этому дому уже работают.</b> Обращение № 46435 «Уборка» ведёте вы; по № 46567 «Протечка кровли» действует предписание до 11 декабря. <a href="#">Показать</a></div>
+            </div>
+            <div class="card"><div class="card__body">
+              <h3>Управляющая компания</h3>
+              <a class="side__big" href="#">ООО «УЮТ»</a>
+              <dl class="kv">
+                <dt>Почта</dt><dd>ooo.yut@mail.ru</dd>
+                <dt>Рейтинг</dt><dd>62 из 100 · 135-е место из 216</dd>
+                <dt>Дом</dt><dd>ул. Кирова, 57–63 в реестре лицензий</dd>
+              </dl>
+            </div></div>
+            <div class="card"><div class="card__body">
+              <h3>Дом за 90 дней</h3>
+              <div><b>4 обращения</b> <span class="secondary">от 2 жильцов</span></div>
+              <ul class="tl" style="margin-top:12px">
+                <li><time>16.11</time><span>Дорога во дворе</span></li>
+                <li><time>13.11</time><span>Кровля</span></li>
+                <li><time>11.11</time><span>Уборка</span></li>
+                <li><time>26.10</time><span>Предписание по кровле <span class="tag-demo">демо</span></span></li>
+              </ul>
+              <a class="linkmore" href="#" style="margin-top:12px">Вся история дома<svg class="icon icon--s"><use href="#i-arrow-right"/></svg></a>
+            </div></div>
+          </aside>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+<script src="icons.js"></script>
+<script src="shell.js"></script>
+</body>
+</html>

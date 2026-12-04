@@ -1,0 +1,423 @@
+//! Очередь: левая колонка экрана «Обращения». Одна строка — одно решение; балл и причины живут в карточке.
+use dto::{AppealId, BriefKind, Counts, InspectorId, QueueFilters, QueueItem, QueueResponse};
+use inspector_web_ui::prelude::*;
+use inspector_web_ui::query::DataVersion;
+use leptos::{ev, html};
+use std::collections::HashSet;
+use wasm_bindgen::JsCast;
+
+/// Сколько строк приходит за один запрос и добавляет «Показать ещё».
+const PAGE: u32 = 100;
+
+/// Что показывает очередь: чьи обращения и какие фильтры включены. От этого зависит запрос.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Scope {
+    /// Чья очередь; `None` — весь отдел.
+    assignee: Option<InspectorId>,
+    urgent: bool,
+    soon: bool,
+    uk_waiting: bool,
+}
+
+impl Scope {
+    fn whole_department(&self) -> bool {
+        self.assignee.is_none()
+    }
+
+    fn narrowed(&self) -> bool {
+        self.urgent || self.soon || self.uk_waiting
+    }
+
+    fn filters(&self, page: u32) -> QueueFilters {
+        QueueFilters {
+            assignee: self.assignee,
+            urgent: self.urgent,
+            soon: self.soon,
+            uk_waiting: self.uk_waiting,
+            limit: Some(PAGE),
+            offset: Some(page * PAGE),
+            ..Default::default()
+        }
+    }
+}
+
+/// Загруженная часть очереди: несколько страниц подряд одним списком.
+#[derive(Clone, Debug, PartialEq)]
+struct Loaded {
+    scope: Scope,
+    /// Номер «версии данных», при которой список прочитан: после действия инспектора он перечитывается целиком.
+    version: u32,
+    pages: u32,
+    total: i64,
+    counts: Counts,
+    items: Vec<QueueItem>,
+}
+
+/// Читает очередь. Если прежний список того же вида и не хватает только следующих страниц — дочитывает их,
+/// иначе читает все страницы заново. Старый список при этом остаётся на экране: его держит `use_query`.
+async fn load(scope: Scope, pages: u32, version: u32, prev: Option<Loaded>) -> Result<Loaded, ApiError> {
+    let (mut items, from) = match prev {
+        Some(p) => (p.items, p.pages),
+        None => (Vec::new(), 0),
+    };
+    let mut seen: HashSet<AppealId> = items.iter().map(|it| it.id).collect();
+    let mut last = None;
+    for page in from..pages {
+        let part = api::get_with::<QueueResponse, _>("/api/queue", &scope.filters(page)).await?;
+        let full = part.items.len() as u32 == PAGE;
+        // пока читали, очередь могла сдвинуться: одно и то же обращение дважды не показываем
+        items.extend(part.items.into_iter().filter(|it| seen.insert(it.id)));
+        last = Some((part.total, part.counts));
+        if !full {
+            break;
+        }
+    }
+    let (total, counts) = last.ok_or_else(|| ApiError { status: 0, message: "Очередь не прочитана".into() })?;
+    Ok(Loaded { scope, version, pages, total, counts, items })
+}
+
+/// Строка очереди и подпись «Инспектор N» для области «Весь отдел».
+type Row = (QueueItem, Option<String>);
+
+/// Ключ строки: пока видимое не изменилось, строка остаётся на месте и не теряет фокус.
+fn row_key((it, owner): &Row) -> String {
+    format!(
+        "{}|{}|{}|{}|{}|{}|{}",
+        it.id,
+        it.severity.get(),
+        it.days_left,
+        it.problem.label,
+        it.address.as_deref().unwrap_or(""),
+        it.brief.text,
+        owner.as_deref().unwrap_or("")
+    )
+}
+
+/// Строка в списке по номеру обращения.
+fn find_row(aside: NodeRef<html::Aside>, id: AppealId) -> Option<web_sys::HtmlElement> {
+    let found = aside.get_untracked()?.query_selector(&format!("[data-appeal=\"{id}\"]")).ok().flatten()?;
+    found.dyn_into::<web_sys::HtmlElement>().ok()
+}
+
+fn scroll_to(row: &web_sys::HtmlElement, block: web_sys::ScrollLogicalPosition) {
+    let options = web_sys::ScrollIntoViewOptions::new();
+    options.set_block(block);
+    row.scroll_into_view_with_scroll_into_view_options(&options);
+}
+
+/// Показать строку, выбранную не щелчком: если она за краем списка — ставим её посередине, иначе ничего не двигаем.
+fn reveal(list: NodeRef<html::Ul>, row: &web_sys::HtmlElement) {
+    let Some(list) = list.get_untracked() else { return };
+    let (frame, rect) = (list.get_bounding_client_rect(), row.get_bounding_client_rect());
+    if rect.top() < frame.top() || rect.bottom() > frame.bottom() {
+        scroll_to(row, web_sys::ScrollLogicalPosition::Center);
+    }
+}
+
+/// Обычный щелчок левой кнопкой: с Ctrl, Shift и средней кнопкой браузер сам откроет обращение в новой вкладке.
+fn plain_click(e: &ev::MouseEvent) -> bool {
+    e.button() == 0 && !(e.ctrl_key() || e.meta_key() || e.shift_key() || e.alt_key())
+}
+
+/// Очередь. `selected` — номер открытого обращения из адреса; `on_select` — (номер, заменить ли запись истории браузера).
+///
+/// Щелчок по строке зовёт `on_select` с `false` (в истории остаётся шаг), автовыбор первого и стрелки — с `true`.
+#[component]
+pub fn QueuePanel(#[prop(into)] selected: Signal<Option<i64>>, #[prop(into)] on_select: Callback<(i64, bool)>) -> impl IntoView {
+    let app = use_app();
+    let whole = RwSignal::new(false);
+    let urgent = RwSignal::new(false);
+    let soon = RwSignal::new(false);
+    let uk_waiting = RwSignal::new(false);
+    let scope = Memo::new(move |_| Scope {
+        assignee: (!whole.get()).then(|| app.inspector.get()),
+        urgent: urgent.get(),
+        soon: soon.get(),
+        uk_waiting: uk_waiting.get(),
+    });
+    // сколько страниц показано — помним вместе с видом очереди: сменился фильтр или специалист — снова одна страница
+    let shown = RwSignal::new((scope.get_untracked(), 1u32));
+    let pages = move || {
+        let now = scope.get();
+        shown.with(|(of, n)| if *of == now { *n } else { 1 })
+    };
+
+    let version = use_context::<DataVersion>();
+    let handle = StoredValue::new(None::<Query<Loaded>>);
+    let queue = use_query(
+        move || (scope.get(), pages(), version.map(|v| v.0.get()).unwrap_or(0)),
+        move |(scope, pages, version)| {
+            let prev = handle.get_value().and_then(|q| {
+                q.data.with_untracked(|d| {
+                    d.as_ref().filter(|p| p.scope == scope && p.version == version && p.pages < pages && p.items.len() as i64 >= i64::from(p.pages * PAGE)).cloned()
+                })
+            });
+            load(scope, pages, version, prev)
+        },
+    );
+    handle.set_value(Some(queue));
+    let loaded = queue.data;
+
+    let aside = NodeRef::<html::Aside>::new();
+    let list = NodeRef::<html::Ul>::new();
+    // строка, выбранная в самом списке (щелчком или стрелками): её не нужно искать и подкручивать
+    let picked = StoredValue::new(None::<AppealId>);
+    // выбор, пришедший снаружи (ссылка, поиск, только что добавленное): один раз показываем, где он в очереди
+    let to_reveal = StoredValue::new(None::<AppealId>);
+    let seen = StoredValue::new(None::<Option<AppealId>>);
+
+    // список загрузился, а обращение не выбрано — открываем первое; один раз, пока выбор пуст
+    let auto_selected = StoredValue::new(false);
+    Effect::new(move |_| {
+        if selected.get().is_some() {
+            auto_selected.set_value(false);
+            return;
+        }
+        let now = scope.get();
+        let first = loaded.with(|d| d.as_ref().filter(|l| l.scope == now).and_then(|l| l.items.first().map(|it| it.id)));
+        if let Some(id) = first
+            && !auto_selected.get_value()
+        {
+            auto_selected.set_value(true);
+            on_select.run((id, true));
+        }
+    });
+
+    Effect::new(move |_| {
+        let now = selected.get();
+        loaded.track();
+        if seen.get_value() != Some(now) {
+            seen.set_value(Some(now));
+            let here = now.is_some() && picked.get_value() == now;
+            picked.set_value(None);
+            to_reveal.set_value(if here { None } else { now });
+        }
+        if let Some(id) = to_reveal.get_value() {
+            // строки рисуются после этого эффекта: ищем строку на следующем кадре
+            request_animation_frame(move || {
+                if to_reveal.try_get_value().flatten() != Some(id) {
+                    return;
+                }
+                if let Some(row) = find_row(aside, id) {
+                    reveal(list, &row);
+                    to_reveal.set_value(None);
+                }
+            });
+        }
+    });
+
+    // смена фильтра или специалиста возвращает список к началу
+    Effect::new(move |before: Option<Scope>| {
+        let now = scope.get();
+        if before.is_some_and(|b| b != now) {
+            to_reveal.set_value(None);
+            if let Some(l) = list.get_untracked() {
+                l.set_scroll_top(0);
+            }
+        }
+        now
+    });
+
+    let pick = move |id: AppealId, replace: bool| {
+        picked.set_value(Some(id));
+        on_select.run((id, replace));
+    };
+
+    // Стрелки листают очередь, пока фокус в ней или нигде (не в поле и не в окне). «Нигде» считается очередью,
+    // пока последний щелчок был в ней или щелчков ещё не было: после щелчка по карточке стрелки снова прокручивают карточку.
+    let queue_active = StoredValue::new(true);
+    let presses = window_event_listener(ev::pointerdown, move |e| {
+        let target = e.target().and_then(|t| t.dyn_into::<web_sys::Node>().ok());
+        queue_active.set_value(aside.get_untracked().is_some_and(|a| a.contains(target.as_ref())));
+    });
+    on_cleanup(move || presses.remove());
+    let keys = window_event_listener(ev::keydown, move |e| {
+        let down = match e.key().as_str() {
+            "ArrowDown" => true,
+            "ArrowUp" => false,
+            _ => return,
+        };
+        if e.default_prevented() || e.ctrl_key() || e.meta_key() || e.alt_key() || e.shift_key() {
+            return;
+        }
+        let Some(target) = e.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else { return };
+        let inside = aside.get_untracked().is_some_and(|a| a.contains(Some(&target)));
+        let nowhere = target.tag_name() == "BODY" && queue_active.get_value();
+        if !(inside || nowhere) || document().query_selector("dialog[open]").ok().flatten().is_some() {
+            return;
+        }
+        let ids = loaded.with_untracked(|d| d.as_ref().map(|l| l.items.iter().map(|it| it.id).collect::<Vec<_>>()).unwrap_or_default());
+        if ids.is_empty() {
+            return;
+        }
+        e.prevent_default();
+        let at = selected.get_untracked().and_then(|s| ids.iter().position(|id| *id == s));
+        let next = match at {
+            None => 0,
+            Some(i) if down => (i + 1).min(ids.len() - 1),
+            Some(i) => i.saturating_sub(1),
+        };
+        if at == Some(next) {
+            return;
+        }
+        let id = ids[next];
+        if let Some(row) = find_row(aside, id) {
+            let quiet = web_sys::FocusOptions::new();
+            quiet.set_prevent_scroll(true);
+            let _ = row.focus_with_options(&quiet);
+            scroll_to(&row, web_sys::ScrollLogicalPosition::Nearest);
+        }
+        pick(id, true);
+    });
+    on_cleanup(move || keys.remove());
+
+    let stale = move || loaded.with(|d| d.as_ref().is_some_and(|l| l.scope != scope.get()));
+    let total = move || loaded.with(|d| d.as_ref().map(|l| format::count(l.total, format::APPEALS)));
+    // счётчики на плашках — по области загруженного списка («мои» или весь отдел); остальные фильтры на них не влияют
+    let count = move |of: fn(&Counts) -> i64, whole_department: Option<bool>| {
+        loaded
+            .with(|d| d.as_ref().filter(|l| whole_department.is_none_or(|w| w == l.scope.whole_department())).map(|l| of(&l.counts)))
+            .map(|n| view! { <b>{format::number(n)}</b> })
+    };
+    let rows = move || {
+        loaded.with(|d| {
+            let Some(l) = d else { return Vec::new() };
+            let named = l.scope.whole_department();
+            l.items.iter().map(|it| (it.clone(), it.assignee.filter(|_| named).map(|a| app.inspector_name(a)))).collect::<Vec<Row>>()
+        })
+    };
+
+    view! {
+        <aside class="queue" aria-label="Очередь" node_ref=aside>
+            <div class="queue__head">
+                <div class="queue__title">
+                    "Очередь"<small>{total}</small><span class="spacer"></span>
+                    <button class="iconbtn" title="Новое обращение" aria-label="Новое обращение" on:click=move |_| app.new_appeal_open.set(true)>
+                        <Icon name="plus"/>
+                    </button>
+                </div>
+                <div class="filters" role="group" aria-label="Что показывать">
+                    <button class="filter" aria-pressed=move || (!whole.get()).to_string() on:click=move |_| whole.set(false)>
+                        "Мои"{move || count(|c| c.open, Some(false))}
+                    </button>
+                    <button class="filter" title="Авария, угроза жизни или нет услуги"
+                        aria-pressed=move || urgent.get().to_string() on:click=move |_| urgent.update(|v| *v = !*v)>
+                        "Срочные"{move || count(|c| c.urgent, None)}
+                    </button>
+                    <button class="filter" title="До срока ответа заявителю пять дней или меньше, просроченные тоже"
+                        aria-pressed=move || soon.get().to_string() on:click=move |_| soon.update(|v| *v = !*v)>
+                        "Срок до 5 дней"{move || count(|c| c.reply_soon + c.reply_overdue, None)}
+                    </button>
+                    <button class="filter" title="Запрос в управляющую компанию отправлен, ответа ещё нет"
+                        aria-pressed=move || uk_waiting.get().to_string() on:click=move |_| uk_waiting.update(|v| *v = !*v)>
+                        "Ждём УК"{move || count(|c| c.uk_waiting + c.uk_overdue, None)}
+                    </button>
+                    <button class="filter" aria-pressed=move || whole.get().to_string() on:click=move |_| whole.set(true)>
+                        "Весь отдел"{move || count(|c| c.open, Some(true))}
+                    </button>
+                </div>
+            </div>
+            {move || {
+                // обновить не вышло, но прежний список на месте: говорим об этом над списком, чтобы было видно при любой прокрутке
+                let error = queue.error.get().filter(|_| loaded.with(Option::is_some))?;
+                Some(view! {
+                    <div class="queue__pad">
+                        <div class="note">
+                            <Icon name="triangle-alert"/>
+                            <div>
+                                {format!("Очередь не обновилась, показано загруженное раньше. {} ", error.message)}
+                                <button class="queue__link" on:click=move |_| queue.refetch()>"Повторить"</button>
+                            </div>
+                        </div>
+                    </div>
+                })
+            }}
+            <ul class="queue__list" class:is-stale=stale node_ref=list aria-busy=move || queue.loading.get().to_string()>
+                <For each=rows key=row_key children=move |(it, owner): Row| {
+                    let id = it.id;
+                    let address = it.address.as_deref().map(format::address_short).unwrap_or_else(|| "адрес не указан".to_string());
+                    let address = match owner {
+                        Some(name) => format!("{address} · {name}"),
+                        None => address,
+                    };
+                    // строка «почему» короче причины из карточки и обрезается по ширине колонки: целиком её показывает подсказка
+                    let why_full = it.brief.text.clone();
+                    let why = format::brief_short(&it.brief.text);
+                    let why = match it.brief.kind {
+                        BriefKind::State => view! { <span class="qrow__state"><Icon name="send" class="icon--s"/>{why}</span> }.into_any(),
+                        _ => why.into_any(),
+                    };
+                    view! {
+                        <li>
+                            <a class="qrow" href=routes::appeal(id) data-appeal=id.to_string()
+                                aria-current=move || (selected.get() == Some(id)).then_some("true")
+                                on:click=move |e| {
+                                    if plain_click(&e) {
+                                        e.prevent_default();
+                                        // повторный щелчок по открытому обращению не добавляет шаг в историю
+                                        if selected.get_untracked() != Some(id) {
+                                            pick(id, false);
+                                        }
+                                    }
+                                }>
+                                <div class="qrow__title"><SeverityDot severity=it.severity.get() label=it.severity_label/><span>{it.problem.label}</span></div>
+                                <div class=if it.days_left <= 2 { "qrow__due qrow__due--hot" } else { "qrow__due" }>{format::days_left_short(i64::from(it.days_left))}</div>
+                                <div class="qrow__addr">{address}</div>
+                                <div class="qrow__why" title=why_full>{why}</div>
+                            </a>
+                        </li>
+                    }
+                }/>
+                {move || {
+                    let error = queue.error.get();
+                    let Some((n, total, read, of)) = loaded.with(|d| d.as_ref().map(|l| (l.items.len() as i64, l.total, l.pages, l.scope))) else {
+                        return match error {
+                            Some(e) => view! {
+                                <li class="queue__empty">
+                                    <ErrorBox message=e.message/>
+                                    <button class="btn btn--s" on:click=move |_| queue.refetch()>"Повторить"</button>
+                                </li>
+                            }.into_any(),
+                            None => view! { <li><Loading/></li> }.into_any(),
+                        };
+                    };
+                    if n == 0 && of.narrowed() {
+                        view! {
+                            <li class="queue__empty">
+                                "Под фильтры ничего не подошло"
+                                <button class="btn btn--s" on:click=move |_| { urgent.set(false); soon.set(false); uk_waiting.set(false); }>"Сбросить фильтры"</button>
+                            </li>
+                        }.into_any()
+                    } else if n == 0 && of.whole_department() {
+                        view! { <li class="queue__empty">"Очередь пуста: открытых обращений нет. Новые появятся здесь, когда их добавят или загрузят выгрузкой."</li> }.into_any()
+                    } else if n == 0 {
+                        view! {
+                            <li class="queue__empty">
+                                "У вас нет открытых обращений. Новые появятся здесь, когда их добавят или передадут вам."
+                                <button class="btn btn--s" on:click=move |_| whole.set(true)>"Показать весь отдел"</button>
+                            </li>
+                        }.into_any()
+                    } else if n < total {
+                        view! {
+                            <li class="queue__more">
+                                <span>{format!("Показано {} из {}", format::number(n), format::number(total))}</span>
+                                <button class="btn btn--s" disabled=move || queue.loading.get()
+                                    on:click=move |_| {
+                                        // дочитываем следующую сотню; список остаётся там, где его читают
+                                        if scope.get_untracked() == of {
+                                            to_reveal.set_value(None);
+                                            shown.set((of, read + 1));
+                                        }
+                                    }>
+                                    {move || if queue.loading.get() && pages() > read { "Загружаем…" } else { "Показать ещё" }}
+                                </button>
+                            </li>
+                        }.into_any()
+                    } else {
+                        ().into_any()
+                    }
+                }}
+            </ul>
+        </aside>
+    }
+}

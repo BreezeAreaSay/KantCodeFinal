@@ -1,0 +1,136 @@
+//! Сроки одним списком: ответы заявителям и УК, контрольные мероприятия, предписания.
+
+use axum::Json;
+use axum::extract::State;
+use chrono::NaiveDate;
+use deadpool_postgres::GenericClient;
+use inspector_dto::{DeadlineItem, DeadlineKind, DeadlinesResponse, InspectorId};
+
+use crate::app::{App, AppState, plus_days};
+use crate::db;
+use crate::error::ApiResult;
+use crate::params::{Query, inspector_id};
+
+/// Сроки по дате: ответы заявителям и УК, проверки, предписания. `until = None` — без горизонта.
+pub async fn deadline_items(
+    db: &impl GenericClient,
+    app: &App,
+    today: NaiveDate,
+    until: Option<NaiveDate>,
+    assignee: Option<InspectorId>,
+) -> ApiResult<Vec<DeadlineItem>> {
+    let near = |d: NaiveDate| until.is_none_or(|until| d <= until);
+    // специалиста № 0 нет: такой номер, как и пустой, значит «все»
+    let assignee = assignee.filter(|&a| a != 0);
+    let mut items = Vec::new();
+    const APPEALS: &str = "select a.id, a.address, a.received, a.assignee, a.problem_code, a.subsubject, s.uk_due, s.knm_date, s.citizen_status
+        from appeal_state s join appeals a on a.id = s.appeal_id where a.is_open ";
+    let appeals = match &assignee {
+        Some(a) => db::rows(db, &format!("{APPEALS}and a.assignee = $1"), &[a]).await?,
+        None => db::rows(db, APPEALS, &[]).await?,
+    };
+    for r in &appeals {
+        let received: NaiveDate = r.try_get("received")?;
+        let code: Option<&str> = r.try_get("problem_code")?;
+        let item = |date: NaiveDate, kind: DeadlineKind| -> ApiResult<DeadlineItem> {
+            Ok(DeadlineItem {
+                date,
+                kind,
+                appeal_id: Some(r.try_get("id")?),
+                prescription_id: None,
+                house_id: None,
+                address: r.try_get("address")?,
+                assignee: r.try_get("assignee")?,
+                title: Some(app.problem_label(code, r.try_get("subsubject")?)),
+                demo: None,
+                overdue: date < today,
+                days: (date - today).num_days() as i32,
+            })
+        };
+        let reply = app.reply_due(received);
+        if r.try_get::<_, &str>("citizen_status")? != "итоговый ответ" && near(reply) {
+            items.push(item(reply, DeadlineKind::CitizenReply)?);
+        }
+        if let Some(due) = r
+            .try_get::<_, Option<NaiveDate>>("uk_due")?
+            .filter(|&d| near(d))
+        {
+            items.push(item(due, DeadlineKind::UkAnswer)?);
+        }
+        if let Some(knm) = r
+            .try_get::<_, Option<NaiveDate>>("knm_date")?
+            .filter(|&d| near(d))
+        {
+            items.push(item(knm, DeadlineKind::Knm)?);
+        }
+    }
+    const PRESCRIPTIONS: &str = "select p.id, p.deadline_date, p.check_date, p.status, p.violation_type, p.inspector, p.is_demo, h.id as house_id, h.address
+        from prescriptions p left join houses h on h.id = p.house_id
+        where p.status in ('действует', 'срок истёк, проверка не проведена') ";
+    let prescriptions = match &assignee {
+        Some(a) => db::rows(db, &format!("{PRESCRIPTIONS}and p.inspector = $1"), &[a]).await?,
+        None => db::rows(db, PRESCRIPTIONS, &[]).await?,
+    };
+    for r in &prescriptions {
+        let item = |date: NaiveDate, kind: DeadlineKind| -> ApiResult<DeadlineItem> {
+            Ok(DeadlineItem {
+                date,
+                kind,
+                appeal_id: None,
+                prescription_id: Some(r.try_get("id")?),
+                house_id: r.try_get("house_id")?,
+                address: r.try_get("address")?,
+                assignee: r.try_get("inspector")?,
+                title: r.try_get("violation_type")?,
+                demo: Some(r.try_get("is_demo")?),
+                overdue: date < today,
+                days: (date - today).num_days() as i32,
+            })
+        };
+        let active = r.try_get::<_, Option<&str>>("status")? == Some("действует");
+        if let Some(deadline) = r
+            .try_get::<_, Option<NaiveDate>>("deadline_date")?
+            .filter(|&d| active && near(d))
+        {
+            items.push(item(deadline, DeadlineKind::PrescriptionDeadline)?);
+        }
+        if let Some(check) = r
+            .try_get::<_, Option<NaiveDate>>("check_date")?
+            .filter(|&d| near(d))
+        {
+            items.push(item(check, DeadlineKind::PrescriptionCheck)?);
+        }
+    }
+    // сортировка устойчивая: сроки одного дня остаются в том порядке, в каком их отдала база
+    items.sort_by_key(|item| item.date);
+    Ok(items)
+}
+
+/// `GET /api/deadlines`: все сроки одним списком.
+pub async fn deadlines(
+    State(app): State<AppState>,
+    q: Query,
+) -> ApiResult<Json<DeadlinesResponse>> {
+    let days = q.int("days")?.unwrap_or(14);
+    let assignee = q.int("assignee")?.map(inspector_id);
+    let limit = q.int_within("limit", 1000, None, Some(5000))?;
+    let db = app.pool.get().await?;
+    let today = db::today_of(&db).await?;
+    let until = plus_days(today, days);
+    let mut items = deadline_items(&db, &app, today, Some(until), assignee).await?;
+    let (total, overdue) = (items.len(), items.iter().filter(|i| i.overdue).count());
+    // отрицательный предел, как срез в Python, отбрасывает столько записей с конца
+    let keep = if limit < 0 {
+        total.saturating_sub(limit.unsigned_abs() as usize)
+    } else {
+        limit as usize
+    };
+    items.truncate(keep);
+    Ok(Json(DeadlinesResponse {
+        today,
+        until,
+        total: total as i64,
+        overdue: overdue as i64,
+        items,
+    }))
+}

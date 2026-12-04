@@ -1,0 +1,303 @@
+//! Письма: собираются из шаблона, а не пишутся моделью. Образцы и источники — docs/zapros-v-uk.md.
+
+use std::fmt;
+use std::str::FromStr;
+
+use chrono::{Datelike, NaiveDate};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Serialize, Serializer};
+
+use crate::anonymize::leaks;
+use crate::problems::Problem;
+
+pub const MINISTRY: &str = "Министерство регионального контроля (надзора) Калининградской области";
+
+/// Дата в письме: «20.11.2026».
+pub(crate) fn fmt_date(d: NaiveDate) -> String {
+    format!("{:02}.{:02}.{}", d.day(), d.month(), d.year())
+}
+
+/// Дата через `n` рабочих дней после `d` (суббота и воскресенье не считаются, праздники не учитываются).
+pub fn add_workdays(mut d: NaiveDate, mut n: i32) -> NaiveDate {
+    while n > 0 {
+        let Some(next) = d.succ_opt() else { break };
+        d = next;
+        if d.weekday().num_days_from_monday() < 5 {
+            n -= 1;
+        }
+    }
+    d
+}
+
+/// Управляющая компания как адресат письма.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Uk {
+    pub name: Option<String>,
+    pub email: Option<String>,
+}
+
+impl Uk {
+    fn name_of(uk: Option<&Uk>) -> String {
+        uk.and_then(|u| u.name.clone()).unwrap_or_default()
+    }
+
+    fn email_of(uk: Option<&Uk>) -> String {
+        uk.and_then(|u| u.email.clone()).unwrap_or_default()
+    }
+}
+
+/// Вид письма в управляющую компанию.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LetterKind {
+    UkRequest,
+    InfoLetter,
+}
+
+/// Черновик письма в управляющую компанию.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Letter {
+    pub kind: LetterKind,
+    pub to_name: String,
+    pub to_email: String,
+    pub subject: String,
+    pub body: String,
+    /// Срок ответа; у информационного письма его нет.
+    pub due_date: Option<NaiveDate>,
+    /// Попал ли номер квартиры в текст.
+    pub apartment_included: bool,
+    /// Что в тексте осталось лишнего, см. [`leaks`]. Пусто — чисто.
+    pub check: Vec<String>,
+}
+
+fn check(body: &str, allow_apartment: bool) -> Vec<String> {
+    leaks(body, allow_apartment)
+        .into_iter()
+        .map(String::from)
+        .collect()
+}
+
+/// Уточняющий запрос. `about` — формулировка сути от модели; если она пустая, берётся из типа проблемы.
+/// `answer_days` — срок ответа в рабочих днях (в конфиге `uk_answer_days`, в Python по умолчанию 3).
+pub fn uk_request(
+    problem: &Problem,
+    address: &str,
+    apartment: Option<&str>,
+    uk: Option<&Uk>,
+    today: NaiveDate,
+    answer_days: i32,
+    about: &str,
+) -> Letter {
+    let req = &problem.request;
+    let deadline = add_workdays(today, answer_days);
+    let apartment = apartment.filter(|a| !a.is_empty());
+    let place = match apartment {
+        Some(apartment) if problem.apartment => format!("{address}, кв. {apartment}"),
+        _ => address.to_string(),
+    };
+    let about = if about.is_empty() {
+        req.about.as_str()
+    } else {
+        about
+    };
+    let mut lines = vec![
+        "О предоставлении информации".to_string(),
+        String::new(),
+        format!(
+            "В {MINISTRY} (далее — Министерство) поступило обращение по вопросу {about} \
+             в многоквартирном доме по адресу: {place}."
+        ),
+        String::new(),
+        format!(
+            "В целях рассмотрения обращения прошу в срок до {} сообщить:",
+            fmt_date(deadline)
+        ),
+    ];
+    lines.extend(
+        req.questions
+            .iter()
+            .enumerate()
+            .map(|(i, q)| format!("{}. {q}", i + 1)),
+    );
+    lines.push(String::new());
+    lines.push(format!(
+        "К ответу прошу приложить подтверждающие материалы: {}.",
+        req.attachments
+    ));
+    let body = lines.join("\n");
+    Letter {
+        kind: LetterKind::UkRequest,
+        to_name: Uk::name_of(uk),
+        to_email: Uk::email_of(uk),
+        subject: "О предоставлении информации".to_string(),
+        check: check(&body, problem.apartment),
+        body,
+        due_date: Some(deadline),
+        apartment_included: problem.apartment && apartment.is_some(),
+    }
+}
+
+/// Информационное письмо по статье 46 закона № 248-ФЗ: когда нарушение уже не зафиксировать.
+pub fn info_letter(problem: &Problem, address: &str, uk: Option<&Uk>, about: &str) -> Letter {
+    let about = if about.is_empty() {
+        problem.request.about.as_str()
+    } else {
+        about
+    };
+    let body = [
+        "О соблюдении обязательных требований".to_string(),
+        String::new(),
+        format!("В {MINISTRY} поступило обращение по вопросу {about} в многоквартирном доме по адресу: {address}."),
+        String::new(),
+        "В соответствии со статьёй 46 Федерального закона от 31.07.2020 № 248-ФЗ «О государственном контроле (надзоре) \
+         и муниципальном контроле в Российской Федерации» информирую о необходимости соблюдения обязательных требований \
+         при оказании услуг по содержанию общего имущества и придомовой территории многоквартирного дома \
+         и о недопущении подобных нарушений в дальнейшем."
+            .to_string(),
+    ]
+    .join("\n");
+    Letter {
+        kind: LetterKind::InfoLetter,
+        to_name: Uk::name_of(uk),
+        to_email: Uk::email_of(uk),
+        subject: "О соблюдении обязательных требований".to_string(),
+        check: check(&body, false),
+        body,
+        due_date: None,
+        apartment_included: false,
+    }
+}
+
+/// Виды ответа заявителю и их названия, в порядке показа.
+pub const CITIZEN_KINDS: [(&str, &str); 3] = [
+    ("uk_letter_sent", "В управляющую компанию направлено письмо"),
+    ("knm_planned", "Назначено контрольное мероприятие"),
+    ("prescription_active", "По дому действует предписание"),
+];
+
+/// [`CITIZEN_KINDS`] для ответа API: объект JSON «код -> название» с тем же порядком ключей, что в Python.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CitizenKinds;
+
+impl Serialize for CitizenKinds {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(CITIZEN_KINDS.len()))?;
+        for (kind, title) in CITIZEN_KINDS {
+            map.serialize_entry(kind, title)?;
+        }
+        map.end()
+    }
+}
+
+/// Вид ответа заявителю: три случая, которые назвали эксперты.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CitizenKind {
+    UkLetterSent,
+    KnmPlanned,
+    PrescriptionActive,
+}
+
+impl CitizenKind {
+    pub const ALL: [CitizenKind; 3] = [
+        CitizenKind::UkLetterSent,
+        CitizenKind::KnmPlanned,
+        CitizenKind::PrescriptionActive,
+    ];
+
+    /// Код вида, как в API: `uk_letter_sent`, `knm_planned`, `prescription_active`.
+    pub fn as_str(self) -> &'static str {
+        CITIZEN_KINDS[self as usize].0
+    }
+
+    /// Название из [`CITIZEN_KINDS`].
+    pub fn title(self) -> &'static str {
+        CITIZEN_KINDS[self as usize].1
+    }
+}
+
+impl fmt::Display for CitizenKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Вид ответа заявителю, которого нет в [`CITIZEN_KINDS`] (в Python — `ValueError`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownCitizenKind(pub String);
+
+impl fmt::Display for UnknownCitizenKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "неизвестный вид ответа заявителю: {}", self.0)
+    }
+}
+
+impl std::error::Error for UnknownCitizenKind {}
+
+impl FromStr for CitizenKind {
+    type Err = UnknownCitizenKind;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        CitizenKind::ALL
+            .into_iter()
+            .find(|k| k.as_str() == s)
+            .ok_or_else(|| UnknownCitizenKind(s.to_string()))
+    }
+}
+
+/// Ответ заявителю.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CitizenAnswer {
+    pub kind: CitizenKind,
+    pub title: String,
+    pub body: String,
+}
+
+/// Ответ заявителю для трёх случаев, которые назвали эксперты. Это подстановка дат в текст, а не сочинение ответа.
+/// Вид из строки запроса: `kind.parse::<CitizenKind>()`. Пустое `uk_name` — компания в тексте не называется.
+pub fn citizen_answer(
+    kind: CitizenKind,
+    address: &str,
+    uk_name: &str,
+    knm_date: Option<NaiveDate>,
+    prescription_deadline: Option<NaiveDate>,
+) -> CitizenAnswer {
+    let head = format!(
+        "{MINISTRY} (далее — Министерство), рассмотрев Ваше обращение, сообщает следующее."
+    );
+    let who = if uk_name.is_empty() {
+        String::new()
+    } else {
+        format!(" {uk_name}")
+    };
+    let text = match kind {
+        CitizenKind::UkLetterSent => format!(
+            "В адрес управляющей организации{who}, в управлении которой находится многоквартирный дом по адресу: {address}, \
+             Министерством направлено письмо о необходимости соблюдения обязательных требований и недопущении подобных нарушений."
+        ),
+        CitizenKind::KnmPlanned => {
+            let when = knm_date
+                .map(|d| format!(" на {}", fmt_date(d)))
+                .unwrap_or_default();
+            format!(
+                "По изложенным в обращении фактам в отношении управляющей организации{who} назначено контрольное (надзорное) \
+                 мероприятие{when}. О его результатах Вам будет сообщено дополнительно."
+            )
+        }
+        CitizenKind::PrescriptionActive => {
+            let until = prescription_deadline
+                .map(|d| format!(" со сроком исполнения до {}", fmt_date(d)))
+                .unwrap_or_default();
+            format!(
+                "По указанному в обращении нарушению в многоквартирном доме по адресу: {address} управляющей организации{who} \
+                 ранее выдано предписание{until}. После истечения срока Министерством будет проведена проверка его исполнения."
+            )
+        }
+    };
+    CitizenAnswer {
+        kind,
+        title: kind.title().to_string(),
+        body: format!("{head}\n\n{text}"),
+    }
+}

@@ -1,0 +1,14 @@
+# Служба systemd для сервера. Её ставит deploy/install.sh, подставляя @ROOT@ (папка проекта) и @USER@.
+[Unit]
+Description=Помощник жилищного инспектора
+After=network.target postgresql.service
+
+[Service]
+User=@USER@
+WorkingDirectory=@ROOT@
+ExecStart=@ROOT@/bin/inspector serve
+Restart=on-failure
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=multi-user.target

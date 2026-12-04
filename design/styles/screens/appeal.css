@@ -1,0 +1,64 @@
+/* Карточка обращения: только то, чего нет в общих классах (app.css). Цвета и размеры — из tokens.css. */
+
+/* левая часть карточки: блоки стоят свободнее, чем в обычной стопке, и не шире своего столбца */
+.detail__main { gap: 24px; grid-template-columns: minmax(0, 1fr); }
+
+/* в узком столбце (экран 1280) кнопки «следующего шага» уходят под текст, а не сжимают его в полоску */
+.detail .next { flex-wrap: wrap; }
+.detail .next__text { flex-basis: 180px; }
+.next__actions { display: flex; align-items: center; gap: 16px; margin-left: auto; }
+
+/* меню «Другое действие» шире своей кнопки: пункты не переносятся */
+.next .menu__item { white-space: nowrap; }
+
+/* подпись справа от заголовка блока: кто пишет, сколько баллов */
+.block__aside { font-weight: 400; color: var(--text-3); }
+
+/* длинный текст свёрнут до шести строк; обрезка — на вложенном блоке, чтобы строка не выглядывала из отступа */
+.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; line-clamp: 6; overflow: hidden; }
+.more[aria-expanded="true"] .icon { transform: rotate(180deg); }
+.more--head { margin-top: 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
+
+/* норматив и происхождение типа проблемы: под причинами, вровень с их текстом */
+.norm { display: grid; gap: 6px; margin-top: 12px; padding-left: 52px; font-size: 12.5px; color: var(--text-2); }
+.norm .chip { height: 20px; font-size: 11.5px; }
+button.linkmore { padding: 0; border: 0; background: none; font-size: inherit; cursor: pointer; }
+
+/* плашка закрытого обращения: текст занимает всё место, кнопка справа */
+.banner .icon { color: var(--text-3); }
+.banner__text { flex: 1; min-width: 0; }
+.banner .btn .icon { color: inherit; }
+
+/* журнал действий */
+.log { margin-top: 12px; font-size: 13px; }
+.log__letter { margin-top: 6px; font-size: 12.5px; }
+.log__letter summary { width: max-content; color: var(--text-3); cursor: pointer; }
+.log__letter summary:hover { color: var(--text); }
+.log__letter .quote { margin-top: 6px; font-size: 12.5px; }
+
+/* правая колонка */
+.related { display: grid; gap: 4px; margin-top: 6px; }
+.related__more { margin-top: 6px; color: var(--text-2); }
+.note__action { display: flex; margin-top: 8px; }
+.side__text { font-size: 12.5px; color: var(--text-2); }
+.side__action { margin-top: 10px; }
+.side__mail { overflow-wrap: anywhere; }
+.side__tl { margin-top: 12px; }
+.side__tl:empty { display: none; }
+.side__tl a:hover { color: var(--accent); }
+.side__more { margin-top: 12px; }
+
+/* окно письма */
+.kinds { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.kinds legend { padding: 0; margin-bottom: 8px; }
+.letter-to__row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.picker { display: grid; gap: 8px; }
+.picker__list { display: grid; gap: 1px; max-height: 240px; overflow-y: auto; }
+.picker__name { display: grid; gap: 1px; min-width: 0; }
+.picker__name small { color: var(--text-3); font-size: 12px; }
+.picker__empty { font-size: 12.5px; }
+.modal__note .checkline { color: var(--text-2); }
+
+/* окна коротких действий */
+.textarea--note { min-height: 76px; }
+.input--date { width: 180px; }

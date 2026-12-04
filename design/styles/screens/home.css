@@ -1,0 +1,9 @@
+/* Мой день: то, чего нет в общих классах. */
+
+/* ошибка загрузки и кнопка «Повторить» под ней */
+.home__error { display: grid; gap: 10px; justify-items: start; margin-bottom: 16px; }
+.home__error .state { justify-self: stretch; }
+
+/* «Все дома» держится у нижнего края, когда карточку растянуло по высоте соседней */
+.home__houses { display: flex; flex-direction: column; }
+.home__houses .card__foot { margin-top: auto; }

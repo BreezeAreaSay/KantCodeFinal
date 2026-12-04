@@ -1,0 +1,134 @@
+//! Выезды на день: проверки предписаний и контрольные мероприятия в порядке объезда.
+
+use axum::Json;
+use axum::extract::State;
+use chrono::NaiveDate;
+use deadpool_postgres::GenericClient;
+use inspector_domain::route::best_order;
+use inspector_dto::{InspectorId, LatLon, VisitKind, VisitPoint, VisitsResponse};
+
+use crate::app::{App, AppState};
+use crate::db;
+use crate::error::ApiResult;
+use crate::params::{Query, inspector_id};
+
+/// Центр Калининграда: отсюда считаем объезд, если своя точка старта не задана.
+const CITY_CENTER: (f64, f64) = (54.7195, 20.4985);
+
+/// Выезды на день: дома с координатами — в порядке объезда, остальные — в конце списка по адресу.
+pub async fn visits_of(
+    db: &impl GenericClient,
+    app: &App,
+    day: NaiveDate,
+    inspector: Option<InspectorId>,
+    start: (Option<f64>, Option<f64>),
+) -> ApiResult<VisitsResponse> {
+    let configured = app.settings.start();
+    let (start, start_default) = match (start.0.or(configured.0), start.1.or(configured.1)) {
+        (Some(lat), Some(lon)) => ((lat, lon), false),
+        _ => (CITY_CENTER, true),
+    };
+    // специалиста № 0 нет: такой номер, как и пустой, значит «все»
+    let inspector = inspector.filter(|&i| i != 0);
+    let mut points = Vec::new();
+    const CHECKS: &str = "select p.id, p.violation_type, p.is_demo, p.inspector, h.id as house_id, h.address, h.lat, h.lon from prescriptions p join houses h on h.id = p.house_id
+        where p.check_date = $1 and p.status in ('действует', 'срок истёк, проверка не проведена') ";
+    let checks = match &inspector {
+        Some(i) => db::rows(db, &format!("{CHECKS}and p.inspector = $2"), &[&day, i]).await?,
+        None => db::rows(db, CHECKS, &[&day]).await?,
+    };
+    for r in &checks {
+        points.push(VisitPoint {
+            kind: VisitKind::PrescriptionCheck,
+            title: r.try_get("violation_type")?,
+            prescription_id: Some(r.try_get("id")?),
+            appeal_id: None,
+            house_id: r.try_get("house_id")?,
+            address: r.try_get("address")?,
+            lat: r.try_get("lat")?,
+            lon: r.try_get("lon")?,
+            demo: Some(r.try_get("is_demo")?),
+            inspector: r.try_get("inspector")?,
+        });
+    }
+    const KNM: &str = "select a.id, a.subsubject, a.assignee, h.id as house_id, h.address, h.lat, h.lon from appeal_state s join appeals a on a.id = s.appeal_id
+        join houses h on h.id = a.house_id where s.knm_date = $1 ";
+    let knm = match &inspector {
+        Some(i) => db::rows(db, &format!("{KNM}and a.assignee = $2"), &[&day, i]).await?,
+        None => db::rows(db, KNM, &[&day]).await?,
+    };
+    for r in &knm {
+        points.push(VisitPoint {
+            kind: VisitKind::Knm,
+            title: r.try_get("subsubject")?,
+            prescription_id: None,
+            appeal_id: Some(r.try_get("id")?),
+            house_id: r.try_get("house_id")?,
+            address: r.try_get("address")?,
+            lat: r.try_get("lat")?,
+            lon: r.try_get("lon")?,
+            demo: None,
+            inspector: r.try_get("assignee")?,
+        });
+    }
+    // порядок считаем по домам с координатами; остальные встают в конец списка
+    let total = points.len();
+    let (located, mut unknown): (Vec<VisitPoint>, Vec<VisitPoint>) = points
+        .into_iter()
+        .partition(|p| p.lat.is_some() && p.lon.is_some());
+    unknown.sort_by(|a, b| {
+        a.address
+            .as_deref()
+            .unwrap_or("")
+            .cmp(b.address.as_deref().unwrap_or(""))
+    });
+    let (mut km, mut note) = (None, None);
+    let mut ordered = Vec::with_capacity(total);
+    if !located.is_empty() {
+        let coordinates: Vec<(f64, f64)> =
+            located.iter().filter_map(|p| p.lat.zip(p.lon)).collect();
+        let route = best_order(start, &coordinates);
+        let mut located: Vec<Option<VisitPoint>> = located.into_iter().map(Some).collect();
+        ordered.extend(
+            route
+                .order
+                .iter()
+                .filter_map(|&i| located.get_mut(i).and_then(Option::take)),
+        );
+        km = Some(route.km);
+        if !unknown.is_empty() {
+            note = Some(format!(
+                "Без координат: {}. Эти адреса стоят в конце списка и в маршрут не входят.",
+                unknown.len()
+            ));
+        }
+    } else if total > 0 {
+        note = Some("Порядок не оптимизирован: нужны координаты домов и точка старта".to_string());
+    }
+    ordered.extend(unknown);
+    Ok(VisitsResponse {
+        day,
+        ordered: km.is_some(),
+        km_straight: km,
+        points: ordered,
+        start: Some(LatLon {
+            lat: start.0,
+            lon: start.1,
+        }),
+        start_default,
+        note,
+    })
+}
+
+/// `GET /api/visits`: выезды на день и порядок объезда.
+pub async fn visits(State(app): State<AppState>, q: Query) -> ApiResult<Json<VisitsResponse>> {
+    let day = q.date("day")?;
+    let inspector = q.int("inspector")?.map(inspector_id);
+    let start = (q.float("start_lat")?, q.float("start_lon")?);
+    let db = app.pool.get().await?;
+    let day = match day {
+        Some(day) => day,
+        None => db::today_of(&db).await?,
+    };
+    Ok(Json(visits_of(&db, &app, day, inspector, start).await?))
+}

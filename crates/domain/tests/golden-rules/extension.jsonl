@@ -1,0 +1,19 @@
+{"in":"new.CSV","out":".csv"}
+{"in":"таблица.xlsx","out":".xlsx"}
+{"in":"архив.tar.gz","out":".gz"}
+{"in":".csv","out":""}
+{"in":"..csv","out":""}
+{"in":"папка.d/файл","out":""}
+{"in":"папка/a.parquet","out":".parquet"}
+{"in":"файл.","out":"."}
+{"in":"","out":""}
+{"in":"a.b/c.d/e","out":""}
+{"in":"x.PARQUET","out":".parquet"}
+{"in":"a/.b.csv","out":".csv"}
+{"in":"a/b.","out":"."}
+{"in":"...","out":""}
+{"in":"a..b","out":".b"}
+{"in":"new.csv ","out":".csv "}
+{"in":"new .csv","out":".csv"}
+{"in":"İ.CSV","out":".csv"}
+{"in":"a.Xlsx","out":".xlsx"}

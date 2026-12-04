@@ -1,0 +1,13 @@
+{"in":" Description ","out":"description"}
+{"in":"ADDRESS","out":"address"}
+{"in":"Appeal_Date","out":"appeal_date"}
+{"in":"Applicant  Name","out":"applicant_name"}
+{"in":"applicant\tname","out":"applicant_name"}
+{"in":"Applicant Name","out":"applicant_name"}
+{"in":"ОПИСАНИЕ","out":"описание"}
+{"in":"","out":""}
+{"in":"  ","out":""}
+{"in":"SubSubject","out":"subsubject"}
+{"in":"İstanbul","out":"i̇stanbul"}
+{"in":"ẞ","out":"ß"}
+{"in":"a b  c","out":"a_b_c"}

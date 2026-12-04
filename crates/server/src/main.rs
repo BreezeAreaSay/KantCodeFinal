@@ -1,0 +1,244 @@
+//! Сервер помощника жилищного инспектора.
+//!
+//!     inspector [serve]                       # сервер: запросы /api и собранный интерфейс
+//!     inspector worker [--dry-run] [--once]   # обработчик заданий для локальной модели
+//!     inspector recompute                     # пересчитать состояние всех открытых обращений
+//!
+//! Сервер не хранит состояния между запросами: всё лежит в базе, поэтому его можно запускать в нескольких копиях.
+//! Описание запросов — docs/api.md, типы запросов и ответов — пакет `inspector-dto`.
+
+mod admin;
+mod app;
+mod appeal;
+mod companies;
+mod db;
+mod deadlines;
+mod error;
+mod events;
+mod houses;
+mod import;
+mod intake;
+mod letters;
+mod load;
+mod meta;
+mod overview;
+mod params;
+mod queue;
+mod recompute;
+mod search;
+mod settings;
+mod visits;
+mod web;
+mod worker;
+
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Instant;
+
+use axum::Router;
+use axum::routing::{get, post};
+use inspector_domain::ProblemTypes;
+use tower_http::compression::CompressionLayer;
+use tower_http::cors::{Any, CorsLayer};
+
+use crate::app::{App, AppState};
+use crate::settings::Settings;
+
+const USAGE: &str = "Помощник жилищного инспектора
+
+    inspector [serve]                       сервер: запросы /api и собранный интерфейс
+    inspector worker [--dry-run] [--once]   обработчик заданий для локальной модели
+    inspector recompute                     пересчитать состояние всех открытых обращений
+
+Настройки — переменные окружения или файл .env в корне проекта: DATABASE_URL, HOST, PORT, WEB_DIST,
+OLLAMA_URL, LLM_MODEL, YANDEX_MAPS_JS_KEY, START_LAT, START_LON.";
+
+/// Соединений с базой у сервера: столько же, сколько было у прежнего.
+const POOL_SIZE: usize = 10;
+
+fn app(pool_size: usize) -> Result<App, String> {
+    let settings = Settings::load();
+    let config = settings.root.join("config").join("problem_types.json");
+    let types = if config.is_file() {
+        ProblemTypes::from_path(&config)
+    } else {
+        ProblemTypes::load_default()
+    }
+    .map_err(|e| e.to_string())?;
+    let pool = db::pool(settings.database_url(), pool_size)?;
+    Ok(App {
+        pool,
+        types,
+        settings,
+    })
+}
+
+fn router(app: AppState) -> Router {
+    Router::new()
+        .route("/api/meta", get(meta::meta))
+        .route("/api/queue", get(queue::queue))
+        .route("/api/appeals", post(intake::create_appeal))
+        .route("/api/appeals/{appeal_id}", get(appeal::get_appeal))
+        .route("/api/appeals/{appeal_id}/draft", post(letters::draft))
+        .route("/api/appeals/{appeal_id}/events", post(events::add_event))
+        .route("/api/import", post(import::import_file))
+        .route("/api/search", get(search::search))
+        .route("/api/houses", get(houses::find_houses))
+        .route("/api/houses/hot", get(houses::get_hot_houses))
+        .route("/api/houses/{house_id}", get(houses::get_house))
+        .route("/api/companies", get(companies::find_companies))
+        .route("/api/companies/{inn}", get(companies::get_company))
+        .route("/api/deadlines", get(deadlines::deadlines))
+        .route("/api/visits", get(visits::visits))
+        .route("/api/overview", get(overview::overview))
+        .route("/api/load", get(load::load))
+        .route("/api/load/suggest", get(load::load_suggest))
+        .route("/api/load/apply", post(load::load_apply))
+        .route("/api/admin/today", post(admin::set_today))
+        .method_not_allowed_fallback(web::method_not_allowed)
+        .fallback(web::fallback)
+        .layer(
+            CorsLayer::new()
+                .allow_origin(Any)
+                .allow_methods(Any)
+                .allow_headers(Any),
+        )
+        // интерфейс (wasm) весит несколько мегабайт: сжатие сокращает первую загрузку в 3–4 раза
+        .layer(CompressionLayer::new())
+        .with_state(app)
+}
+
+/// Пересчёт всех открытых обращений одной транзакцией. Возвращает, сколько пересчитано.
+async fn recompute_all(app: &App) -> Result<i64, String> {
+    let failed = |e: error::ApiError| e.detail;
+    let mut client = app
+        .pool
+        .get()
+        .await
+        .map_err(|e| format!("нет соединения с базой: {e}"))?;
+    let tx = client.transaction().await.map_err(|e| e.to_string())?;
+    let today = db::today_of(&tx).await.map_err(failed)?;
+    let n = recompute::recompute(&tx, app, None, today)
+        .await
+        .map_err(failed)?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(n)
+}
+
+/// Загрузчик данных оставляет `appeal_state` пустой, а после смены дня состояние устаревает: в обоих случаях
+/// очередь пересчитывается при запуске.
+async fn recompute_if_stale(app: &App) -> Result<(), String> {
+    let failed = |e: error::ApiError| e.detail;
+    let client = app
+        .pool
+        .get()
+        .await
+        .map_err(|e| format!("нет соединения с базой: {e}"))?;
+    let today = db::today_of(&client).await.map_err(failed)?;
+    let stale: i64 = db::one(
+        &client,
+        "select count(*) n from appeals a left join appeal_state s on s.appeal_id = a.id
+           where a.is_open and (s.appeal_id is null or s.as_of <> $1)",
+        &[&today],
+    )
+    .await
+    .map_err(failed)?
+    .try_get("n")
+    .map_err(|e| e.to_string())?;
+    drop(client);
+    if stale > 0 {
+        let started = Instant::now();
+        let n = recompute_all(app).await?;
+        tracing::info!(
+            "состояние обращений пересчитано на {today}: {n} за {} мс",
+            started.elapsed().as_millis()
+        );
+    }
+    Ok(())
+}
+
+async fn shutdown() {
+    let interrupt = tokio::signal::ctrl_c();
+    let mut terminate =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+    tokio::select! {
+        _ = interrupt => {}
+        _ = async { match terminate.as_mut() { Some(s) => { s.recv().await; } None => std::future::pending().await } } => {}
+    }
+}
+
+async fn serve() -> Result<(), String> {
+    let app = Arc::new(app(POOL_SIZE)?);
+    if let Err(why) = recompute_if_stale(&app).await {
+        // без базы сервер всё равно поднимается: запросы ответят ошибкой, пока она не появится
+        tracing::warn!("состояние обращений при запуске не проверено: {why}");
+    }
+    let address = format!("{}:{}", app.settings.host(), app.settings.port()?);
+    let listener = tokio::net::TcpListener::bind(&address)
+        .await
+        .map_err(|e| format!("адрес {address} занят или недоступен: {e}"))?;
+    let dist = app.settings.web_dist();
+    if dist.join("index.html").is_file() {
+        tracing::info!(
+            "сервер слушает http://{address}, интерфейс из {}",
+            dist.display()
+        );
+    } else {
+        tracing::info!(
+            "сервер слушает http://{address}; интерфейс не собран ({} нет)",
+            dist.display()
+        );
+    }
+    axum::serve(listener, router(app))
+        .with_graceful_shutdown(shutdown())
+        .await
+        .map_err(|e| format!("сервер остановлен с ошибкой: {e}"))
+}
+
+async fn run(args: &[String]) -> Result<(), String> {
+    match args.first().map(String::as_str) {
+        None | Some("serve") if args.len() <= 1 => serve().await,
+        Some("worker") => {
+            let flags = &args[1..];
+            if let Some(unknown) = flags
+                .iter()
+                .find(|f| !matches!(f.as_str(), "--dry-run" | "--once"))
+            {
+                return Err(format!("worker: неизвестный параметр {unknown}\n\n{USAGE}"));
+            }
+            let has = |flag: &str| flags.iter().any(|f| f == flag);
+            // обработчик берёт задания по одному: второе соединение ему не нужно
+            worker::run(&app(1)?, has("--dry-run"), has("--once")).await
+        }
+        Some("recompute") if args.len() == 1 => {
+            let started = Instant::now();
+            let n = recompute_all(&app(1)?).await?;
+            println!(
+                "пересчитано обращений: {n}, за {} мс",
+                started.elapsed().as_millis()
+            );
+            Ok(())
+        }
+        Some("-h" | "--help" | "help") => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        _ => Err(format!("непонятная команда: {}\n\n{USAGE}", args.join(" "))),
+    }
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    tracing_subscriber::fmt()
+        .with_target(false)
+        .with_max_level(tracing::Level::INFO)
+        .init();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("{why}");
+            ExitCode::FAILURE
+        }
+    }
+}

@@ -1,0 +1,160 @@
+{"in":"a;b;c,d\n1,2,3,4","out":";"}
+{"in":"\n\n  a,b;c\n1;2;3","out":","}
+{"in":"","out":","}
+{"in":"a;b\n","out":";"}
+{"in":"\u001fa;b;c\n","out":";"}
+{"in":" \n;;;a,b\n","out":";"}
+{"in":"a,b;c;\n","out":";"}
+{"in":"\r\n;a;\r,,,\n","out":","}
+{"in":"   ","out":","}
+{"in":"x\ny;z","out":","}
+{"in":",\rb\t\n; ,\ta;;\u001c;\n\t\n","out":","}
+{"in":"\n;  ,\r\ra  ,","out":","}
+{"in":",\r,\n\u001c\u001c\r\t;\u001c\u001c,b\u001c;","out":","}
+{"in":";;;;,a\t\r\t,\n\n,\u001c\n,","out":";"}
+{"in":"\tb\n\r;a,,\t\u001c,\r\r ;","out":","}
+{"in":";\n\u001ca\u001ca,\u001ca,\t","out":";"}
+{"in":"\ra","out":","}
+{"in":"\u001c,\u001c,\r\t,\u001c,,\n","out":","}
+{"in":"abbb;\r\n,;\t","out":";"}
+{"in":"\nb\u001cbb\u001cb\n\t\n ","out":","}
+{"in":"; a\r\u001c","out":";"}
+{"in":",;  \r;;  ,;ba\u001c,;\t\n,b","out":";"}
+{"in":";\r;,\n;b\u001c;\n; ; ;\n,\n","out":";"}
+{"in":" ;,,,\r\t;,,\r,\n,\r;a\r","out":","}
+{"in":"\n","out":","}
+{"in":" ,  ,\ra ,\n\n,a","out":","}
+{"in":"\n;b\tb;\u001cb;\rb\u001cb\r\r;,","out":";"}
+{"in":"\r\t\t a,,\u001cab, \ta,;  ","out":","}
+{"in":",, ,;\r\u001c,\r\u001c\r\n\nb\u001ca;,\n","out":","}
+{"in":"\t\ta,a  ","out":","}
+{"in":";b;\n\r\u001c\u001c\u001c,b;;","out":";"}
+{"in":"a;;\u001c;\r; ","out":";"}
+{"in":",,;;\u001c,\n","out":","}
+{"in":"\n","out":","}
+{"in":"a;\u001c;","out":";"}
+{"in":" ;b,a\r\n\n;,","out":","}
+{"in":"\n\t\u001c\nb\u001c \t\n,  ,\r\t;\t;\r\n","out":","}
+{"in":",\r\t \rab,;,,a,;;","out":","}
+{"in":"\tb, ,b,\u001c b\ra","out":","}
+{"in":";b ,\t;\t\r\t\rb,\r","out":","}
+{"in":"bb\n;b;,,\t\u001c ab","out":","}
+{"in":";b\u001c\t a\r,;","out":";"}
+{"in":",b,","out":","}
+{"in":"a\t\r;,\u001c\u001c\n\t\taab,,;a;bb","out":","}
+{"in":";a\t\u001c;aaa\r   b\u001c ","out":";"}
+{"in":" ;\u001c,\n","out":","}
+{"in":"b\tbaba;\u001c;;b\r;\u001cb\u001c;b ","out":";"}
+{"in":",\u001c;, a,;\t\r;\n\r\u001c\u001c","out":","}
+{"in":"a\rb;;b\r,,b;;\u001c","out":";"}
+{"in":"\taa;;\ta\u001c \u001c\r\r,\r;a,","out":";"}
+{"in":";\t\u001c\n,\u001c,\n\r,ba \r;,\t, ","out":";"}
+{"in":";;\t;;\u001cb\t\u001ca\u001c\na ,","out":";"}
+{"in":"\nbb ;\t;,,\u001c\u001c,a","out":","}
+{"in":"\r\rb,a\t\t;\ra\r\n a,\u001c\t,","out":","}
+{"in":"b;;\u001ca ","out":";"}
+{"in":"; b;b\tb;\u001c;a;b\tbaaa;a","out":";"}
+{"in":"\u001c\na; a\t;a;,\n;; ;a;\r","out":";"}
+{"in":"b;\r","out":";"}
+{"in":"a;b\n\n,;bb\t\r,b\tb\n;\r,","out":";"}
+{"in":"b;","out":";"}
+{"in":"\t\n;\t","out":";"}
+{"in":"a\r\t,;\ra\t;\t\u001c,\nba\n\u001c ;;","out":","}
+{"in":"\r,b,,b \u001c\ra ,ab,,;","out":","}
+{"in":",\t \n;,b \r;a\n;\t\r","out":","}
+{"in":",\r\n\tba;;\ra\u001cb","out":","}
+{"in":"\u001c","out":","}
+{"in":"\r;;\r\n\u001c,\r b b","out":";"}
+{"in":"\r\r\t,\tb \r,;","out":","}
+{"in":"\t  ","out":","}
+{"in":",b ; ","out":","}
+{"in":";\n\n;a,b\r\r","out":";"}
+{"in":" \u001cb;\t \r\u001cb\u001ca  \r,;;","out":";"}
+{"in":"\n\r;, ","out":","}
+{"in":"\r\r\u001c; \n\u001c\t ,,b b,\ta","out":";"}
+{"in":",\rb,,,\rbab\t\n,\t ","out":","}
+{"in":"bb \nba;;\n;;\n,a,;\r","out":","}
+{"in":" \r\r","out":","}
+{"in":";\t ,\u001c ; \u001c;\n,abb","out":";"}
+{"in":";\n\u001c\u001cbaa;a;;a;;\t\n\r","out":";"}
+{"in":"\nba\t\n;\u001c\r,\r, ab;,\t,","out":","}
+{"in":"\t,","out":","}
+{"in":",,\n\t;a;, ","out":","}
+{"in":"a\r;a;","out":";"}
+{"in":";;\n b,,;a","out":";"}
+{"in":"b\t\t,; ;;","out":";"}
+{"in":"b b \t \t\r;\r \u001ca ","out":";"}
+{"in":"\tb\u001c;;,","out":";"}
+{"in":"a\n\n\r\r\tb\u001c ","out":","}
+{"in":"a;\u001c\t\r;;b\n\t\r,,a \n\t","out":";"}
+{"in":",; \u001caa;","out":";"}
+{"in":"b\r\na\n\n,,;,ba","out":","}
+{"in":"\t\u001c ;;;\n\n,\nb","out":";"}
+{"in":" ,b;,;;\u001c,b\t a\t\r;\u001c\r,","out":","}
+{"in":"aa \t\t","out":","}
+{"in":",\t\t;","out":","}
+{"in":";\u001c\u001c\r","out":";"}
+{"in":"\r,\r  \t\t,","out":","}
+{"in":"\u001cb\u001cab","out":","}
+{"in":"\u001c\r\t\t\t\t\r ,;a,\n ","out":","}
+{"in":",a;\n;,,\u001ca\t\t;\n,;  ","out":","}
+{"in":"\u001cb\n\t;;\u001c;a,\r;\r,,ab,;,","out":","}
+{"in":"\t;\u001c,\ra","out":","}
+{"in":",\n;,;,, ","out":","}
+{"in":";\ta","out":";"}
+{"in":"\u001c\t, ;,\t\u001cbb;,","out":","}
+{"in":"aa\r;\r;,bb,\t; b,;","out":";"}
+{"in":";b; ","out":";"}
+{"in":",,,\u001c,,;;b \t","out":","}
+{"in":"\r\naba\u001cb ;;\u001cb,\r\u001c abb;","out":";"}
+{"in":"\tb\u001c\t,\r\t","out":","}
+{"in":"\u001c","out":","}
+{"in":",aab ;;;  \t ;,;;","out":";"}
+{"in":",,\t\r","out":","}
+{"in":",,;,\n, ,\t\n,\u001c\u001c\r\n ,\n  ","out":","}
+{"in":"  \n\t;;;\u001caa;;\u001c\u001c;,\t,; ","out":";"}
+{"in":"a,\t\t\n\u001c\taa,\u001c;; ","out":","}
+{"in":"\t;;\tb","out":";"}
+{"in":",,,\r,ab\u001c\t\n,\na,b,,b;,","out":","}
+{"in":";a\u001c\t ;;","out":";"}
+{"in":",\n","out":","}
+{"in":"\u001c,a;b,\u001c;,a\rab\rab\t\r,,","out":","}
+{"in":"a,, ,b;\nb\n\r \u001c  \t\n \r\u001c","out":","}
+{"in":" \u001cab \t\rb,\u001c ","out":","}
+{"in":",\u001c\tabb,;;\t,\r\n,;\r\t\u001c","out":","}
+{"in":"\t\r,\n;\t\u001c;;;a;  \u001c","out":","}
+{"in":",; ;,\n;\tb,\u001ca a ","out":","}
+{"in":",\u001c\t;\rab\t b,,\n \u001cb; ","out":","}
+{"in":"  ,,a\t,","out":","}
+{"in":" ,\n;","out":","}
+{"in":"\u001c ,, \n;\naa \u001c;\t","out":","}
+{"in":"\u001c\r,; \t\nb;;;","out":","}
+{"in":"\n\t","out":","}
+{"in":" ,\t","out":","}
+{"in":",,, \r a;;;; ,","out":","}
+{"in":"a\u001c;a,b\u001c\n \n;\t\t;\u001c,\r","out":","}
+{"in":"\t\u001c\r\t,bb,;\n;;\t;\u001c\t\rb","out":","}
+{"in":"b","out":","}
+{"in":";\u001c \nb;;,b\n\r,\u001c\n","out":";"}
+{"in":", , a;\t\r,\r\n","out":","}
+{"in":"\r   \n,;","out":","}
+{"in":",b\t\r ;,;,;b,,\r\t\u001cb\n;;","out":","}
+{"in":"\t,","out":","}
+{"in":";b;\r\t\t,; , b,b","out":","}
+{"in":"aa\n\n,;;\n","out":","}
+{"in":"\n;\u001c; \u001c\t,;,;b;\r;;a;","out":";"}
+{"in":";;,\t; ;b,","out":";"}
+{"in":";,\tbab\u001ca\t;\rb  \n;,a","out":";"}
+{"in":"\t;\r,\rb\n,\u001c\u001c ,\t\ta\r\r,","out":","}
+{"in":"\n","out":","}
+{"in":";\u001c\u001c  \n\n\n, ba\u001cb\raa\t\r;","out":";"}
+{"in":"\t\u001c;\r\u001c;;","out":";"}
+{"in":"\u001c,\t\tb;;\n\u001c;","out":";"}
+{"in":"\u001c,\nb;\t \na","out":","}
+{"in":"\r\n\nb;\na;;\u001cb,","out":";"}
+{"in":" \ta\t\n\u001cb\u001c,ab","out":","}
+{"in":"\u001c\n\u001c\t\n\r\u001c\u001c\tb, ; ,\u001c;,;","out":","}
+{"in":"\n\u001c\n ,a;,;;","out":";"}
+{"in":"\nb,\tb\t;","out":","}
+{"in":"\n;\nb, b;\n\t ,;ba\r","out":";"}
+{"in":";;;\u001c;,;b, ","out":";"}
