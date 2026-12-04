@@ -1,4 +1,5 @@
 //! Шапка карточки и «следующий шаг»: единственная главная кнопка экрана и меню остальных действий.
+use chrono::NaiveDate;
 use dto::{AppealDetail, CitizenStatus, EventType, NewEventBody, NextStepCode};
 use inspector_web_ui::prelude::*;
 use leptos::html;
@@ -9,7 +10,24 @@ use crate::model::{
     ActionKind, Appeal, Card, LetterRequest, Target, can_act, date_words_year, last_event, led_by, payload_text, use_card,
 };
 
-/// Над заголовком — номер, канал и дата; под ним — тяжесть, срок ответа, адрес и кто ведёт, если не вы.
+/// Срок инспектора в шапке: пока проверка не назначена — дата, к которой её нужно организовать; назначена — её дата.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InspectChip {
+    /// Организовать до этой даты; дней до неё (отрицательное — срок вышел).
+    Due(NaiveDate, i64),
+    /// Проверка уже назначена на эту дату.
+    Planned(NaiveDate),
+}
+
+fn inspect_chip(state: &dto::AppealState) -> InspectChip {
+    match state.knm_date {
+        Some(date) => InspectChip::Planned(date),
+        None => InspectChip::Due(state.inspect_due, i64::from(state.inspect_days_left)),
+    }
+}
+
+/// Над заголовком — номер, канал и дата; под ним — тяжесть, оба срока (проверку организовать, ответить заявителю),
+/// адрес и кто ведёт, если не вы.
 #[component]
 pub(crate) fn Head(appeal: Appeal) -> impl IntoView {
     let app = use_app();
@@ -21,6 +39,8 @@ pub(crate) fn Head(appeal: Appeal) -> impl IntoView {
     };
     // после итогового ответа срок уже ни о чём не говорит
     let due = a.state.as_ref().filter(|s| a.is_open && s.citizen_status != CitizenStatus::Final).map(|s| (s.reply_due, i64::from(s.days_left)));
+    // срок инспектора виден, пока обращение открыто: до назначения — когда организовать проверку, после — её дата
+    let inspect = a.state.as_ref().filter(|_| a.is_open).map(inspect_chip);
     let address = a.address.as_deref().map(format::address_short).filter(|s| !s.is_empty());
     let here = routes::here();
     let place = match (&a.house, address) {
@@ -50,10 +70,24 @@ pub(crate) fn Head(appeal: Appeal) -> impl IntoView {
                     let label = own_label.clone().unwrap_or_else(|| app.severity_label(severity));
                     view! { <SeverityChip severity=severity.get() label=label/> }
                 }}
+                {inspect.map(|chip| match chip {
+                    InspectChip::Due(date, days) => view! {
+                        <span class=due_chip_class(days)>
+                            <Icon name="calendar" class="icon--s"/>
+                            {format!("проверку организовать до {} · {}", format::date_words(date), format::days_left_short(days))}
+                        </span>
+                    }.into_any(),
+                    InspectChip::Planned(date) => view! {
+                        <span class="chip chip--outline">
+                            <Icon name="calendar" class="icon--s"/>
+                            {format!("проверка назначена на {}", format::date_words(date))}
+                        </span>
+                    }.into_any(),
+                })}
                 {due.map(|(date, days)| view! {
                     <span class=due_chip_class(days)>
                         <Icon name="clock" class="icon--s"/>
-                        {format!("ответить до {} · {}", format::date_words(date), format::days_left_short(days))}
+                        {format!("ответ заявителю до {} · {}", format::date_words(date), format::days_left_short(days))}
                     </span>
                 })}
                 {place}
@@ -287,4 +321,30 @@ fn Closed(appeal: Appeal) -> impl IntoView {
         {move || reopen.error.get().map(|e| view! { <ErrorBox message=e/> })}
     }
     .into_any()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn state(knm_date: Option<&str>) -> dto::AppealState {
+        serde_json::from_value(json!({
+            "score": 40, "severity": 2, "severity_label": "нет услуги", "days_left": 20, "reply_due": "2026-12-09",
+            "inspect_due": "2026-11-19", "inspect_days_left": 4, "reasons": [], "uk_status": "нет запроса",
+            "citizen_status": "нет ответа", "uk_due": null, "knm_date": knm_date
+        }))
+        .expect("состояние обращения")
+    }
+
+    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).expect("дата")
+    }
+
+    /// Пока проверка не назначена, в шапке срок её организации; назначена — её дата.
+    #[test]
+    fn inspect_chip_follows_the_planned_inspection() {
+        assert_eq!(inspect_chip(&state(None)), InspectChip::Due(day(2026, 11, 19), 4));
+        assert_eq!(inspect_chip(&state(Some("2026-11-27"))), InspectChip::Planned(day(2026, 11, 27)));
+    }
 }
