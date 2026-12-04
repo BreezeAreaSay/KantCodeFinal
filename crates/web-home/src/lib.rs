@@ -84,21 +84,29 @@ fn action(code: &str) -> (&'static str, &'static str) {
     }
 }
 
-fn plan_href(item: &PlanItem) -> String {
+fn plan_href(item: &PlanItem, today: NaiveDate, open_action: bool) -> String {
     match item.appeal_id {
-        Some(id) => routes::appeal(id),
-        None => routes::VISITS.to_string(),
+        Some(id) => home_appeal(id, open_action.then_some(item.code.as_str())),
+        None => routes::with_back(&routes::visit_day(today), routes::HOME),
     }
 }
 
+fn home_appeal(id: i64, action: Option<&str>) -> String {
+    let mut href = routes::with_back(&routes::appeal(id), routes::HOME);
+    if let Some(action) = action.and_then(|code| code.parse::<dto::NextStepCode>().ok()) {
+        href.push_str(&format!("&action={action}"));
+    }
+    href
+}
+
 /// Строка плана. `n` — номер на карте; `next` — первое несделанное дело: раскрыто, с причиной и кнопкой.
-fn plan_row(item: PlanItem, n: usize, next: bool, hl: RwSignal<Option<usize>>) -> impl IntoView {
+fn plan_row(item: PlanItem, n: usize, next: bool, hl: RwSignal<Option<usize>>, today: NaiveDate) -> impl IntoView {
     let chip = chip_for(&item);
     let (icon, label) = action(&item.code);
     let hot = item.severity >= 3 && !item.done;
     let why = item.why.clone();
     view! {
-        <A href=plan_href(&item) attr:class=format!(
+        <A href=plan_href(&item, today, next) attr:class=format!(
             "todo{}{}{}",
             if item.done { " todo--done" } else { "" },
             if hot { " todo--hot" } else { "" },
@@ -138,7 +146,7 @@ fn week_strip(week: &[WeekDay]) -> impl IntoView + use<> {
             let weekday = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"][d.day.weekday().num_days_from_monday() as usize];
             let count = if d.n > 0 { format::number(d.n) } else { "·".to_string() };
             view! {
-                <A href=routes::DEADLINES attr:class="wk" attr:data-l=level attr:title=title>
+                <A href=routes::with_back(&routes::deadline_day(d.day), routes::HOME) attr:class="wk" attr:data-l=level attr:title=title.clone() attr:aria-label=title>
                     <span>{weekday}</span>
                     <b>{count}</b>
                 </A>
@@ -163,7 +171,7 @@ fn plan_card(o: &Overview, hl: RwSignal<Option<usize>>) -> impl IntoView + use<>
         .iter()
         .cloned()
         .enumerate()
-        .map(|(i, item)| plan_row(item, i + 1, Some(i) == first_open, hl))
+        .map(|(i, item)| plan_row(item, i + 1, Some(i) == first_open, hl, o.today))
         .collect_view();
     let rest = o.plan_rest;
     let pct = if total > 0 { done as f64 / total as f64 * 100.0 } else { 0.0 };
@@ -396,7 +404,7 @@ fn hot_tile(h: Option<&HotHouse>) -> impl IntoView + use<> {
                 format::address_short(&h.address),
                 format::count(h.appeals_90d, format::APPEALS)
             )}</div>
-            <A href=routes::house(h.house_id) attr:class="tile__link">"Открыть дом →"</A>
+            <A href=routes::with_back(&routes::house(h.house_id), routes::HOME) attr:class="tile__link">"Открыть дом →"</A>
         }
         .into_any(),
         None => view! { <div class="tile__text">"Домов, где жалуются многие жильцы, за 90 дней нет"</div> }.into_any(),
@@ -428,7 +436,7 @@ fn scene_of(o: &Overview) -> Scene {
                 address: p.address.as_deref().map(format::address_short).unwrap_or_else(|| "адрес не указан".into()),
                 due: format::reply_phrase(days),
                 due_class: due_chip_class(days).to_string(),
-                href: routes::appeal(p.appeal_id),
+                href: home_appeal(p.appeal_id, plan.filter(|i| !i.done).map(|i| i.code.as_str())),
                 step: plan.map(|i| i.title.clone()).unwrap_or_default(),
                 action: plan.filter(|i| !i.done).map(|i| action(&i.code).1.to_string()).unwrap_or_default(),
             }
@@ -454,7 +462,7 @@ fn scene_of(o: &Overview) -> Scene {
                     format::number(h.applicants_90d),
                     format::plural(h.applicants_90d, ["жилец", "жильца", "жильцов"]),
                 ),
-                href: routes::house(h.house_id),
+                href: routes::with_back(&routes::house(h.house_id), routes::HOME),
             }
         })
         .collect();

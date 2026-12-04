@@ -4,6 +4,7 @@ use crate::query::{DataVersion, Query, Toasts, use_query};
 use chrono::NaiveDate;
 use inspector_dto::{InspectorId, Meta, Severity};
 use leptos::prelude::*;
+use std::collections::HashMap;
 
 /// Тема оформления. Тёмная — основная.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,12 +47,19 @@ pub struct App {
     pub inspector: RwSignal<InspectorId>,
     pub theme: RwSignal<Theme>,
     pub crumbs: RwSignal<Vec<Crumb>>,
+    pub queue_positions: StoredValue<HashMap<(InspectorId, String), QueuePosition>>,
     /// Открыт ли поиск (Ctrl+K).
     pub search_open: RwSignal<bool>,
     /// Открыто ли окно «Новое обращение» (кнопки есть на нескольких экранах, окно одно).
     pub new_appeal_open: RwSignal<bool>,
     /// Открыто ли окно «Загрузить выгрузку».
     pub import_open: RwSignal<bool>,
+}
+
+#[derive(Clone, Copy)]
+pub struct QueuePosition {
+    pub pages: u32,
+    pub scroll_top: i32,
 }
 
 fn storage() -> Option<web_sys::Storage> {
@@ -87,6 +95,7 @@ pub fn provide_app() -> App {
         inspector,
         theme,
         crumbs: RwSignal::new(Vec::new()),
+        queue_positions: StoredValue::new(HashMap::new()),
         search_open: RwSignal::new(false),
         new_appeal_open: RwSignal::new(false),
         import_open: RwSignal::new(false),
@@ -128,6 +137,10 @@ impl App {
 
 /// Адреса экранов. Ссылки собираются только отсюда, чтобы экраны не расходились.
 pub mod routes {
+    use chrono::NaiveDate;
+    use leptos::prelude::*;
+    use leptos_router::hooks::use_location;
+
     pub const HOME: &str = "/";
     pub const APPEALS: &str = "/appeals";
     pub const DEADLINES: &str = "/deadlines";
@@ -135,6 +148,64 @@ pub mod routes {
     pub const HOUSES: &str = "/houses";
     pub const COMPANIES: &str = "/companies";
     pub const LOAD: &str = "/load";
+
+    pub fn here() -> Memo<String> {
+        let location = use_location();
+        Memo::new(move |_| {
+            let path = location.pathname.get();
+            let search = location.search.get();
+            if search.is_empty() { path } else { format!("{path}?{search}") }
+        })
+    }
+
+    pub fn queue_query(query: &leptos_router::params::ParamsMap) -> String {
+        let fields = ["scope", "urgent", "soon", "uk_waiting"];
+        let filters = fields.into_iter().filter_map(|key| query.get_str(key).map(|value| (key, value)))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        crate::api::query_string(&filters)
+    }
+
+    pub fn with_back(href: &str, back: &str) -> String {
+        // Кодируем адрес целиком: роутер повторно разбирает параметры при смене фильтров.
+        let Ok(back) = window().btoa(back) else { return href.to_string() };
+        let separator = if href.contains('?') { '&' } else { '?' };
+        let back = String::from(js_sys::encode_uri_component(&back));
+        format!("{href}{separator}back={back}")
+    }
+
+    /// Подпись ссылки возврата. Принимаем только адреса известных экранов приложения.
+    pub fn back_target(code: &str) -> Option<(String, String)> {
+        let href = window().atob(code).ok()?;
+        let path = href.split('?').next()?;
+        let label = match path {
+            HOME => "К плану дня".into(),
+            APPEALS => "К очереди".into(),
+            DEADLINES => "К срокам".into(),
+            VISITS => "К выездам".into(),
+            HOUSES => "К списку домов".into(),
+            COMPANIES => "К списку УК".into(),
+            LOAD => "К нагрузке отдела".into(),
+            _ => {
+                let (section, id) = path.strip_prefix('/')?.split_once('/')?;
+                let id = id.parse::<i64>().ok()?;
+                match section {
+                    "appeals" => format!("К обращению № {id}"),
+                    "houses" => "К дому".into(),
+                    "companies" => "К управляющей компании".into(),
+                    _ => return None,
+                }
+            }
+        };
+        Some((href, label))
+    }
+
+    pub fn deadline_day(day: NaiveDate) -> String {
+        format!("{DEADLINES}?day={day}")
+    }
+
+    pub fn visit_day(day: NaiveDate) -> String {
+        format!("{VISITS}?day={day}")
+    }
 
     pub fn appeal(id: i64) -> String {
         format!("/appeals/{id}")
