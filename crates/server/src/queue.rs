@@ -221,7 +221,7 @@ pub async fn queue_counts(db: &impl GenericClient, assignee: Option<i32>) -> Api
                    count(*) filter (where s.severity >= 2) as urgent,
                    count(*) filter (where s.uk_status = 'ответа нет, срок вышел') as uk_overdue,
                    count(*) filter (where s.uk_status = 'ждём ответ') as uk_waiting
-            from appeal_state s join appeals a on a.id = s.appeal_id where a.is_open";
+            from appeal_state s join appeals a on a.id = s.appeal_id where a.is_open and a.stage = 'inspector'";
     // специалиста № 0 нет: такой номер, как и пустой, значит «все»
     let r = match assignee.filter(|&a| a != 0) {
         Some(a) => db::one(db, &format!("{COUNTS} and a.assignee = $1"), &[&a]).await?,
@@ -246,7 +246,7 @@ impl Groups {
         const GROUPS: &str = "select coalesce(a.problem_code, '') as code,
                    case when a.problem_code = any($1) then '' else coalesce(a.subsubject, '') end as topic,
                    count(*) as n
-            from appeal_state s join appeals a on a.id = s.appeal_id where a.is_open";
+            from appeal_state s join appeals a on a.id = s.appeal_id where a.is_open and a.stage = 'inspector'";
         const BY: &str = " group by 1, 2";
         let known = known_codes(app);
         let rows = match assignee.filter(|&a| a != 0) {
@@ -329,7 +329,7 @@ pub async fn queue(State(app): State<AppState>, q: Query) -> ApiResult<Json<Queu
         .map_or_else(Default::default, |code| groups.of_category(&app, code));
     let known = known_codes(&app);
 
-    let mut filter = String::from(" where a.is_open");
+    let mut filter = String::from(" where a.is_open and a.stage = 'inspector'");
     let mut params: Vec<&(dyn ToSql + Sync)> = Vec::new();
     let pending = UK_PENDING.as_slice();
     let conditions: [(&str, Option<&(dyn ToSql + Sync)>); 6] = [

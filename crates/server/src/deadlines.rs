@@ -24,7 +24,7 @@ pub async fn deadline_items(
     let assignee = assignee.filter(|&a| a != 0);
     let mut items = Vec::new();
     const APPEALS: &str = "select a.id, a.address, a.received, a.assignee, a.problem_code, a.subsubject, s.uk_due, s.knm_date, s.citizen_status
-        from appeal_state s join appeals a on a.id = s.appeal_id where a.is_open ";
+        from appeal_state s join appeals a on a.id = s.appeal_id where a.is_open and a.stage = 'inspector' ";
     let appeals = match &assignee {
         Some(a) => db::rows(db, &format!("{APPEALS}and a.assignee = $1"), &[a]).await?,
         None => db::rows(db, APPEALS, &[]).await?,

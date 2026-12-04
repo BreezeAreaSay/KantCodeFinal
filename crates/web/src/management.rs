@@ -169,7 +169,7 @@ fn points_scene(app: App, map: &DepartmentMap) -> Scene {
             href: routes::with_back(&routes::appeal(p.appeal_id), back),
             step: String::new(),
             action: String::new(),
-            who: p.inspector.map_or_else(|| "Не назначено".to_string(), |id| app.inspector_name(id)),
+            who: p.inspector.map_or_else(|| "У администратора".to_string(), |id| app.inspector_name(id)),
         }
     }).collect();
     Scene { points, signals: Vec::new(), group_note: Some(String::new()) }

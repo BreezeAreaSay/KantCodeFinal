@@ -4,7 +4,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use inspector_domain::letters::{self, BatchItem, CitizenKind, Letter, LetterKind, Uk};
-use inspector_dto::{BatchDraftBody, CitizenAnswerDraft, CitizenAnswerKind, Draft, DraftKind, LetterDraft};
+use inspector_dto::{AppealDetail, BatchDraftBody, CitizenAnswerDraft, CitizenAnswerKind, Draft, DraftKind, LetterDraft};
 
 use crate::app::AppState;
 use crate::appeal::{appeal_detail, earliest_knm};
@@ -45,6 +45,15 @@ fn letter_draft(letter: Letter, to_inn: Option<String>) -> Draft {
         check: letter.check,
         to_inn,
     })
+}
+
+/// Адрес для письма: из обращения («д. 59» точнее, чем дом «57-63»); если он набран от руки не по форме — адрес дома из реестра.
+pub fn letter_address(d: &AppealDetail) -> &str {
+    let house_address = d.house.as_ref().map_or("", |h| h.address.as_str());
+    match d.address.as_deref() {
+        Some(own) if !own.is_empty() && (own.contains(", д. ") || house_address.is_empty()) => own,
+        _ => house_address,
+    }
 }
 
 /// `POST /api/appeals/{id}/draft`: черновик письма.

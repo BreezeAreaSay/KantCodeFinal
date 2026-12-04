@@ -211,7 +211,7 @@ pub async fn extra(
         db,
         "select a.id, s.severity, h.lat, h.lon from appeals a join appeal_state s on s.appeal_id = a.id
            join houses h on h.id = a.house_id
-          where a.is_open and a.assignee = $1 and h.lat is not null and h.lon is not null order by s.score desc",
+          where a.is_open and a.stage = 'inspector' and a.assignee = $1 and h.lat is not null and h.lon is not null order by s.score desc",
         &[&assignee],
     )
     .await?
@@ -281,7 +281,7 @@ pub async fn extra(
     let s = db::one(
         db,
         "select count(*) filter (where e.type = 'uk_answered' and a.assignee = $1) as uk_answers,
-                count(*) filter (where e.type = 'assigned' and e.payload->>'inspector' = $1::text) as assigned,
+                count(*) filter (where e.type in ('assigned', 'handed_over') and e.payload->>'inspector' = $1::text) as assigned,
                 count(*) filter (where e.type = 'closed' and e.author = $1) as closed
            from events e left join appeals a on a.id = e.appeal_id where e.event_date >= $2",
         &[&assignee, &since_day],
