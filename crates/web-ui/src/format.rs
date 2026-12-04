@@ -97,14 +97,18 @@ pub fn days_left_short(days: i64) -> String {
     }
 }
 
-/// То же для плашки «ответить …»: «ответить сегодня», «ответить за 3 дня», «срок вышел 2 дня назад».
+/// Срок ответа заявителю, однозначно подписанный в любом состоянии.
 pub fn reply_phrase(days: i64) -> String {
     match days {
-        d if d < 0 => format!("срок вышел {} назад", count(-d, DAYS)),
-        0 => "ответить сегодня".into(),
-        1 => "ответить завтра".into(),
-        d => format!("ответить за {}", count(d, DAYS)),
+        d if d < 0 => format!("ответ просрочен на {} дн.", -d),
+        0 => "ответ сегодня".into(),
+        1 => "ответ завтра".into(),
+        d => format!("ответ через {d} дн."),
     }
+}
+
+pub fn reply_due_hint(due: NaiveDate) -> String {
+    format!("до 30-дневного срока ответа заявителю, {}", date_short(due))
 }
 
 /// Насколько срок горит: от этого зависит цвет плашки срока.
@@ -165,7 +169,10 @@ mod tests {
         assert_eq!(count(11, DAYS), "11 дней");
         assert_eq!(number(46802), "46\u{a0}802");
         assert_eq!(days_left_short(-2), "просрочено 2 дня");
-        assert_eq!(reply_phrase(1), "ответить завтра");
+        assert_eq!(reply_phrase(-3), "ответ просрочен на 3 дн.");
+        assert_eq!(reply_phrase(0), "ответ сегодня");
+        assert_eq!(reply_phrase(1), "ответ завтра");
+        assert_eq!(reply_phrase(2), "ответ через 2 дн.");
         assert_eq!(company_short("ООО \"УК \"БалтДом\""), "«УК БалтДом»");
         assert_eq!(company_short("ООО «УКЛР»"), "«УКЛР»");
         let d = NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();

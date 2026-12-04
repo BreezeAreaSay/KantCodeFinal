@@ -8,6 +8,7 @@ use wasm_bindgen::prelude::*;
 /// Остальное — для карточки, которая открывается по нажатию.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Dot {
+    pub id: i64,
     pub lat: f64,
     pub lon: f64,
     pub severity: u8,
@@ -16,6 +17,7 @@ pub struct Dot {
     pub title: String,
     pub address: String,
     pub due: String,
+    pub due_hint: String,
     pub due_class: String,
     pub href: String,
     pub step: String,
@@ -25,6 +27,7 @@ pub struct Dot {
 /// Горячий дом: кольцо; `show` — подписать на карте (только у первого, чтобы не загромождать).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Ring {
+    pub id: i64,
     pub lat: f64,
     pub lon: f64,
     pub label: String,

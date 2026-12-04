@@ -452,7 +452,7 @@ pub fn QueuePanel(#[prop(into)] selected: Signal<Option<i64>>, #[prop(into)] on_
                                     }
                                 }>
                                 <div class="qrow__title"><SeverityDot severity=it.severity.get() label=it.severity_label/><span>{it.problem.label}</span></div>
-                                <div class=if it.days_left <= 2 { "qrow__due qrow__due--hot" } else { "qrow__due" }>{format::days_left_short(i64::from(it.days_left))}</div>
+                                <div class=if it.days_left <= 2 { "qrow__due qrow__due--hot" } else { "qrow__due" } title=format::reply_due_hint(it.reply_due)>{format::reply_phrase(i64::from(it.days_left))}</div>
                                 <div class="qrow__addr">{address}</div>
                                 <div class="qrow__why" title=why_full>{why}</div>
                             </a>

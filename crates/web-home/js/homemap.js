@@ -67,10 +67,10 @@
   /** Карточка одного обращения во всплывающем окне. */
   function itemHtml(p) {
     var head = '<div class="mpop__title">' + (p.n != null ? '<span class="mpop__n">' + (p.done ? "✓" : p.n) + "</span>" : "") + esc(p.title) + "</div>";
-    var meta = '<div class="mpop__meta">' + esc(p.address) + (p.due ? ' · <span class="' + esc(p.due_class) + '">' + esc(p.due) + "</span>" : "") + "</div>";
+    var meta = '<div class="mpop__meta">' + esc(p.address) + (p.due ? ' · <span class="' + esc(p.due_class) + '" title="' + esc(p.due_hint) + '">' + esc(p.due) + "</span>" : "") + "</div>";
     var act;
     if (p.n != null && !p.done && p.action) {
-      act = '<div class="mpop__step">Дело ' + p.n + " из плана: " + esc(p.step) + '</div><a class="btn btn--primary btn--s" href="' + esc(p.href) + '">' + esc(p.action) + "</a>";
+      act = '<div class="mpop__step">Дело ' + p.n + " из плана: " + esc(p.step) + '</div><a class="btn btn--primary btn--s" href="' + esc(p.href) + '">Открыть обращение →</a>';
     } else {
       act = '<a class="mpop__link" href="' + esc(p.href) + '">Открыть обращение →</a>';
     }
@@ -87,6 +87,10 @@
     var all = false;
     var show = { crit: true, ser: true, calm: true, sig: true };
     var onFail = options && options.onFail;
+    var params = new URLSearchParams(window.location.search);
+    var selectedPoint = params.get("map_point");
+    var selectedHouse = params.get("map_house");
+    var restored = false;
 
     function visible(p) {
       return show[sevKey(p.severity)];
@@ -104,6 +108,7 @@
           var m = L.marker([s.lat, s.lon], { title: s.label, keyboard: false, icon: L.divIcon({ className: "", html: '<div class="sigpin">' + label + "</div>", iconSize: [0, 0] }) }).addTo(layer);
           m.bindPopup('<div class="mpop"><div class="mpop__item"><div class="mpop__title">' + esc(s.title) + '</div><div class="mpop__meta">' + esc(s.text) +
             '</div><a class="mpop__link" href="' + esc(s.href) + '">Открыть дом →</a></div></div>', { className: "mpop-wrap", maxWidth: 300, autoPanPaddingTopLeft: [16, 110], autoPanPaddingBottomRight: [16, 16] });
+          if (!restored && selectedHouse === String(s.id)) { m.openPopup(); restored = true; }
         });
       }
 
@@ -138,13 +143,10 @@
           ? '<div class="mpop__note">' + g.items.length + " обращения по этому дому — можно ответить одним запросом в УК</div>"
           : "";
         m.bindPopup('<div class="mpop">' + note + body + "</div>", { className: "mpop-wrap", maxWidth: 320, minWidth: 240, maxHeight: 320, autoPanPaddingTopLeft: [16, 110], autoPanPaddingBottomRight: [16, 16] });
+        if (!restored && g.items.some(function (p) { return selectedPoint === String(p.id); })) { m.openPopup(); restored = true; }
         m.on("mouseover", function () { rows(ns, true); });
         m.on("mouseout", function () { rows(ns, false); });
-        m.on("click", function () {
-          if (!ns.length) return;
-          var row = document.querySelector('.todo[data-n="' + ns[0] + '"]');
-          if (row) row.scrollIntoView({ block: "nearest", behavior: "smooth" });
-        });
+
       });
     }
 

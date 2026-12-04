@@ -52,7 +52,8 @@ pub fn due_chip_class(days: i64) -> &'static str {
 /// Плашка срока ответа заявителю: «ответить за 2 дня», «срок вышел 3 дня назад».
 #[component]
 pub fn DueChip(days: i64) -> impl IntoView {
-    view! { <span class=due_chip_class(days)>{format::reply_phrase(days)}</span> }
+    let app = crate::ctx::use_app();
+    view! { <span class=due_chip_class(days) title=move || app.today().and_then(|today| today.checked_add_signed(chrono::Duration::days(days))).map(format::reply_due_hint)>{format::reply_phrase(days)}</span> }
 }
 
 /// Пометка выдуманных данных. Ставится у каждого предписания: настоящих сроков предписаний у нас нет.

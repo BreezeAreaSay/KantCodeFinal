@@ -51,9 +51,9 @@ pub(crate) fn Head(appeal: Appeal) -> impl IntoView {
                     view! { <SeverityChip severity=severity.get() label=label/> }
                 }}
                 {due.map(|(date, days)| view! {
-                    <span class=due_chip_class(days)>
+                    <span class=due_chip_class(days) title=format::reply_due_hint(date)>
                         <Icon name="clock" class="icon--s"/>
-                        {format!("ответить до {} · {}", format::date_words(date), format::days_left_short(days))}
+                        {format::reply_phrase(days)}
                     </span>
                 })}
                 {place}

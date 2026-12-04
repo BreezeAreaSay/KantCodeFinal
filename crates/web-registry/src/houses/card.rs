@@ -162,6 +162,7 @@ fn Numbers(stats: dto::HouseStats, open: Vec<dto::QueueItem>, last_appeal: Optio
 /// Открытое обращение — строка-ссылка, как в очереди: тяжесть, проблема, одна строка «почему», срок.
 #[component]
 fn OpenRow(item: dto::QueueItem) -> impl IntoView {
+    let here = routes::here();
     let app = use_app();
     let (received, assignee, brief) = (item.received, item.assignee, format::brief_short(&item.brief.text));
     let meta = move || {
@@ -169,7 +170,7 @@ fn OpenRow(item: dto::QueueItem) -> impl IntoView {
         [Some(format!("поступило {}", format::date_words(received))), who, Some(brief.clone())].into_iter().flatten().collect::<Vec<_>>().join(" · ")
     };
     view! {
-        <A href=routes::appeal(item.id) attr:class="row">
+        <A href=move || routes::with_back(&routes::appeal(item.id), &here.get()) attr:class="row">
             <div class="row__title"><SeverityDot severity=item.severity.get() label=item.severity_label/><span>{item.problem.label}</span></div>
             <div class="row__meta">{meta}</div>
             <div class="row__side"><DueChip days=i64::from(item.days_left)/><Icon name="chevron-right"/></div>

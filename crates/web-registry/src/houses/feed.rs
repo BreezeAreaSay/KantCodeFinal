@@ -85,12 +85,13 @@ pub fn Feed(items: Vec<TimelineItem>, total: i64) -> impl IntoView {
 /// Запись ленты: дата и вид слева, справа — что было. Открытое обращение ведёт в свою карточку.
 #[component]
 fn Entry(item: TimelineItem, show_kind: bool) -> impl IntoView {
+    let here = routes::here();
     let answer = item.answer_text().map(str::trim).filter(|a| !a.is_empty()).map(str::to_string);
     let is_appeal = item.kind == TimelineKind::Appeal;
     let is_open = is_appeal && item.open == Some(true);
     let title = filled(&item.title).unwrap_or_else(|| if is_appeal { "Без темы" } else { "Без заголовка" }.to_string());
     let title = match (is_open, item.appeal_id) {
-        (true, Some(id)) => view! { <A href=routes::appeal(id) attr:class="reg-feed__link">{title}</A> }.into_any(),
+        (true, Some(id)) => view! { <A href=move || routes::with_back(&routes::appeal(id), &here.get()) attr:class="reg-feed__link">{title}</A> }.into_any(),
         _ => view! { <span>{title}</span> }.into_any(),
     };
     let when = match item.date {
