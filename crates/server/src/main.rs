@@ -13,6 +13,7 @@ mod appeal;
 mod companies;
 mod db;
 mod deadlines;
+mod demo;
 mod error;
 mod events;
 mod geocode;
@@ -51,6 +52,7 @@ const USAGE: &str = "Помощник жилищного инспектора
     inspector [serve]                       сервер: запросы /api и собранный интерфейс
     inspector worker [--dry-run] [--once]   обработчик заданий для локальной модели
     inspector recompute                     пересчитать состояние всех открытых обращений
+    inspector demo                          добавить для показа неделю действий инспекторов (один раз)
 
 Настройки — переменные окружения или файл .env в корне проекта: DATABASE_URL, HOST, PORT, WEB_DIST,
 OLLAMA_URL, LLM_MODEL, YANDEX_MAPS_JS_KEY, START_LAT, START_LON.";
@@ -219,6 +221,18 @@ async fn run(args: &[String]) -> Result<(), String> {
             println!(
                 "пересчитано обращений: {n}, за {} мс",
                 started.elapsed().as_millis()
+            );
+            Ok(())
+        }
+        Some("demo") if args.len() == 1 => {
+            let app = app(1)?;
+            let mut client = app.pool.get().await.map_err(|e| format!("нет соединения с базой: {e}"))?;
+            let tx = client.transaction().await.map_err(|e| e.to_string())?;
+            let done = demo::seed(&tx, &app).await?;
+            tx.commit().await.map_err(|e| e.to_string())?;
+            println!(
+                "демо-действия добавлены: {} записей журнала у {} специалистов, закрыто обращений: {}",
+                done.events, done.inspectors, done.closed
             );
             Ok(())
         }
