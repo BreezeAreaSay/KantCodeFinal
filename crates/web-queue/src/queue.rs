@@ -1,16 +1,33 @@
 //! Очередь: левая колонка экрана «Обращения». Одна строка — одно решение; балл и причины живут в карточке.
-use dto::{AppealId, BriefKind, Counts, InspectorId, QueueFilters, QueueItem, QueueResponse};
+use dto::{AppealId, BriefKind, CategoryCount, Counts, InspectorId, QueueFilters, QueueItem, QueueResponse};
 use inspector_web_ui::ctx::QueuePosition;
 use inspector_web_ui::prelude::*;
 use inspector_web_ui::query::DataVersion;
 use leptos::{ev, html};
 use leptos_router::NavigateOptions;
 use leptos_router::hooks::{query_signal_with_options, use_query_map};
+use std::cell::RefCell;
 use std::collections::HashSet;
 use wasm_bindgen::JsCast;
 
 /// Сколько строк приходит за один запрос и добавляет «Показать ещё».
 const PAGE: u32 = 100;
+
+thread_local! {
+    static CATEGORY_CODES: RefCell<HashSet<&'static str>> = RefCell::new(HashSet::new());
+}
+
+/// Код категории с вечной жизнью: кодов в конфиге десяток, а `Scope` остаётся копируемым. Один и тот же код хранится один раз.
+fn category_code(code: &str) -> &'static str {
+    CATEGORY_CODES.with_borrow_mut(|known| match known.get(code) {
+        Some(&known) => known,
+        None => {
+            let leaked: &'static str = Box::leak(code.to_string().into_boxed_str());
+            known.insert(leaked);
+            leaked
+        }
+    })
+}
 
 /// Что показывает очередь: чьи обращения и какие фильтры включены. От этого зависит запрос.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +37,8 @@ struct Scope {
     urgent: bool,
     soon: bool,
     uk_waiting: bool,
+    /// Код категории из конфига; `None` — все категории.
+    category: Option<&'static str>,
 }
 
 impl Scope {
@@ -28,7 +47,7 @@ impl Scope {
     }
 
     fn narrowed(&self) -> bool {
-        self.urgent || self.soon || self.uk_waiting
+        self.urgent || self.soon || self.uk_waiting || self.category.is_some()
     }
 
     fn filters(&self, page: u32) -> QueueFilters {
@@ -37,6 +56,7 @@ impl Scope {
             urgent: self.urgent,
             soon: self.soon,
             uk_waiting: self.uk_waiting,
+            category: self.category.map(str::to_string),
             limit: Some(PAGE),
             offset: Some(page * PAGE),
             ..Default::default()
@@ -53,6 +73,7 @@ struct Loaded {
     pages: u32,
     total: i64,
     counts: Counts,
+    categories: Vec<CategoryCount>,
     items: Vec<QueueItem>,
 }
 
@@ -70,13 +91,13 @@ async fn load(scope: Scope, pages: u32, version: u32, prev: Option<Loaded>) -> R
         let full = part.items.len() as u32 == PAGE;
         // пока читали, очередь могла сдвинуться: одно и то же обращение дважды не показываем
         items.extend(part.items.into_iter().filter(|it| seen.insert(it.id)));
-        last = Some((part.total, part.counts));
+        last = Some((part.total, part.counts, part.categories));
         if !full {
             break;
         }
     }
-    let (total, counts) = last.ok_or_else(|| ApiError { status: 0, message: "Очередь не прочитана".into() })?;
-    Ok(Loaded { scope, version, pages, total, counts, items })
+    let (total, counts, categories) = last.ok_or_else(|| ApiError { status: 0, message: "Очередь не прочитана".into() })?;
+    Ok(Loaded { scope, version, pages, total, counts, categories, items })
 }
 
 /// Строка очереди и подпись «Инспектор N» для области «Весь отдел».
@@ -138,12 +159,14 @@ pub fn QueuePanel(#[prop(into)] selected: Signal<Option<i64>>, #[prop(into)] on_
     let (urgent, set_urgent) = query_signal_with_options::<bool>("urgent", stay());
     let (soon, set_soon) = query_signal_with_options::<bool>("soon", stay());
     let (uk_waiting, set_uk_waiting) = query_signal_with_options::<bool>("uk_waiting", stay());
+    let (category, set_category) = query_signal_with_options::<String>("category", stay());
     let query = use_query_map();
     let scope = Memo::new(move |_| Scope {
         assignee: (!whole.get()).then(|| app.inspector.get()),
         urgent: urgent.get().unwrap_or_default(),
         soon: soon.get().unwrap_or_default(),
         uk_waiting: uk_waiting.get().unwrap_or_default(),
+        category: category.get().filter(|c| !c.is_empty()).map(|c| category_code(&c)),
     });
     let position_key = move || (app.inspector.get_untracked(), query.with_untracked(routes::queue_query));
     let saved_position = move || app.queue_positions.with_value(|positions| positions.get(&position_key()).copied());
@@ -317,6 +340,8 @@ pub fn QueuePanel(#[prop(into)] selected: Signal<Option<i64>>, #[prop(into)] on_
             .with(|d| d.as_ref().filter(|l| whole_department.is_none_or(|w| w == l.scope.whole_department())).map(|l| of(&l.counts)))
             .map(|n| view! { <b>{format::number(n)}</b> })
     };
+    // категории и их числа — по области загруженного списка; пока список не прочитан, выбранная категория остаётся в списке без числа
+    let categories = move || loaded.with(|d| d.as_ref().map(|l| l.categories.clone()).unwrap_or_default());
     let rows = move || {
         loaded.with(|d| {
             let Some(l) = d else { return Vec::new() };
@@ -354,6 +379,33 @@ pub fn QueuePanel(#[prop(into)] selected: Signal<Option<i64>>, #[prop(into)] on_
                         "Весь отдел"{move || count(|c| c.open, Some(true))}
                     </button>
                 </div>
+            </div>
+            <div class="queue__cats">
+                <label class="queue__catlabel" for="queue-category">"Категория"</label>
+                <select id="queue-category" class="select" aria-label="Категория обращений"
+                    on:change=move |e| {
+                        let value = event_target_value(&e);
+                        set_category.set((!value.is_empty()).then_some(value));
+                    }>
+                    <option value="" selected=move || scope.get().category.is_none()>"Все категории"</option>
+                    {move || {
+                        // выбранной категории нет в ответе (список ещё читается или код из старой ссылки): оставляем её в выборе
+                        let chosen = scope.get().category;
+                        let absent = chosen.filter(|c| !categories().iter().any(|it| it.code == *c));
+                        absent.map(|code| view! { <option value=code selected=true>{code}</option> })
+                    }}
+                    {move || {
+                        let chosen = scope.get().category;
+                        categories().into_iter().map(|c| {
+                            let picked = chosen == Some(c.code.as_str());
+                            view! {
+                                <option value=c.code.clone() selected=picked disabled=c.count == 0 && !picked>
+                                    {format!("{} · {}", c.label, format::number(c.count))}
+                                </option>
+                            }
+                        }).collect_view()
+                    }}
+                </select>
             </div>
             {move || {
                 // обновить не вышло, но прежний список на месте: говорим об этом над списком, чтобы было видно при любой прокрутке
@@ -424,7 +476,7 @@ pub fn QueuePanel(#[prop(into)] selected: Signal<Option<i64>>, #[prop(into)] on_
                         view! {
                             <li class="queue__empty">
                                 "Под фильтры ничего не подошло"
-                                <button class="btn btn--s" on:click=move |_| { set_urgent.set(None); set_soon.set(None); set_uk_waiting.set(None); }>"Сбросить фильтры"</button>
+                                <button class="btn btn--s" on:click=move |_| { set_urgent.set(None); set_soon.set(None); set_uk_waiting.set(None); set_category.set(None); }>"Сбросить фильтры"</button>
                             </li>
                         }.into_any()
                     } else if n == 0 && of.whole_department() {

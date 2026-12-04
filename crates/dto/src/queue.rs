@@ -76,6 +76,17 @@ wire_enum! {
     }
 }
 
+/// Категория обращений и сколько открытых обращений в ней у того же специалиста.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CategoryCount {
+    /// Код из раздела `categories` в `config/problem_types.json`.
+    pub code: String,
+    /// Название для показа.
+    pub label: String,
+    /// Открытых обращений в категории.
+    pub count: i64,
+}
+
 /// Ответ `GET /api/queue`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct QueueResponse {
@@ -83,6 +94,9 @@ pub struct QueueResponse {
     pub total: i64,
     /// Счётчики по тому же специалисту, что и список; фильтры тяжести и статуса на них не влияют.
     pub counts: Counts,
+    /// Все категории в порядке показа, с числом обращений; фильтры, кроме специалиста, на них не влияют.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<CategoryCount>,
     /// Строки от большего балла к меньшему.
     pub items: Vec<QueueItem>,
 }
@@ -105,10 +119,13 @@ pub struct QueueFilters {
     /// Только этот статус заявителя.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub citizen_status: Option<CitizenStatus>,
+    /// Только эта категория: код из `categories` ответа.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
     /// Тяжесть 2 и 3. Вторая версия.
     #[serde(default, skip_serializing_if = "is_false")]
     pub urgent: bool,
-    /// До срока ответа 5 дней и меньше, включая просроченные. Вторая версия.
+    /// До срока ответа 5 дней и меньше, включая просроченные, но без срочных (тяжесть 2 и 3): они в `urgent`. Вторая версия.
     #[serde(default, skip_serializing_if = "is_false")]
     pub soon: bool,
     /// Статус УК «ждём ответ» или «ответа нет, срок вышел». Вторая версия.
