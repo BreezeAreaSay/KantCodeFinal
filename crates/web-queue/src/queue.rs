@@ -239,7 +239,7 @@ pub fn QueuePanel(#[prop(into)] selected: Signal<Option<i64>>, #[prop(into)] on_
     let list = NodeRef::<html::Ul>::new();
     let save_position = move || {
         if let Some(list) = list.get_untracked().filter(|l| l.client_height() > 0) {
-            let position = QueuePosition { pages: pages(), scroll_top: list.scroll_top() };
+            let position = QueuePosition { pages: pages(), scroll_top: list.scroll_top(), selected: selected.get_untracked() };
             app.queue_positions.update_value(|positions| {
                 positions.insert(position_key(), position);
             });
@@ -277,8 +277,10 @@ pub fn QueuePanel(#[prop(into)] selected: Signal<Option<i64>>, #[prop(into)] on_
             }
             seen.set_value(Some(now));
             let here = now.is_some() && picked.get_value() == now;
+            let returning = now.is_some() && restore_scroll.with_value(Option::is_some)
+                && saved_position().is_some_and(|position| position.selected == now);
             picked.set_value(None);
-            to_reveal.set_value(if here { None } else { now });
+            to_reveal.set_value(if here || returning { None } else { now });
         }
         if !shows_both_panes() && now.is_some() {
             return;
@@ -320,6 +322,11 @@ pub fn QueuePanel(#[prop(into)] selected: Signal<Option<i64>>, #[prop(into)] on_
 
     let pick = move |id: AppealId, replace: bool| {
         save_position();
+        app.queue_positions.update_value(|positions| {
+            if let Some(position) = positions.get_mut(&position_key()) {
+                position.selected = Some(id);
+            }
+        });
         picked.set_value(Some(id));
         on_select.run((id, replace));
     };

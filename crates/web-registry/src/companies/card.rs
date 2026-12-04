@@ -133,6 +133,7 @@ fn Numbers(houses: Option<i32>, stats: dto::CompanyStats) -> impl IntoView {
 /// «Дома с наибольшим числом обращений за год».
 #[component]
 fn TopHouses(houses: Vec<dto::CompanyTopHouse>) -> impl IntoView {
+    let here = routes::here();
     if houses.is_empty() {
         return view! { <section class="card"><EmptyState>"За год по домам компании никто не писал."</EmptyState></section> }.into_any();
     }
@@ -148,7 +149,7 @@ fn TopHouses(houses: Vec<dto::CompanyTopHouse>) -> impl IntoView {
                     <tbody>
                         {houses.into_iter().map(|h| view! {
                             <tr>
-                                <td><A href=routes::house(h.id) attr:class="reg-go">{format::address_short(&h.address)}</A></td>
+                                <td><A href=move || routes::with_back(&routes::house(h.id), &here.get()) attr:class="reg-go">{format::address_short(&h.address)}</A></td>
                                 <td class="r">{format::number(h.n)}</td>
                                 <td class="r">{format::number(h.applicants)}</td>
                             </tr>

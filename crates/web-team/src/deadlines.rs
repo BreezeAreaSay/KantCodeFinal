@@ -70,13 +70,20 @@ fn day_title(d: NaiveDate) -> String {
     format!("{}, {}", format::date_words(d), format::weekday(d))
 }
 
-/// Плашка срока: «просрочено 2 дня», «сегодня», «завтра», «через 3 дня».
-fn due_phrase(days: i64) -> String {
-    if days > 1 {
-        format!("через {}", format::count(days, format::DAYS))
-    } else {
-        format::days_left_short(days)
+/// Краткое имя срока и полная подпись для подсказки.
+fn due_label(kind: DeadlineKind) -> &'static str {
+    match kind {
+        DeadlineKind::CitizenReply => "ответ",
+        DeadlineKind::OrganizeInspection => "проверка",
+        DeadlineKind::UkAnswer => "ответ УК",
+        DeadlineKind::Knm => "КНМ",
+        DeadlineKind::PrescriptionDeadline => "предписание",
+        DeadlineKind::Unknown => "срок",
+        DeadlineKind::PrescriptionCheck => "проверка предписания",
     }
+}
+fn due_hint(item: &DeadlineItem) -> String {
+    format!("{} до {} ({})", item.kind.label(), format::date_words(item.date), format::days_left_short(i64::from(item.days)))
 }
 
 /// Значок, подпись и формы слова для свёрнутой группы: «6 проверок предписаний».
@@ -208,7 +215,7 @@ fn deadline_row(
             Some(name) => view! { <span class="drow__who" title="Специалист">{name}</span> }.into_any(),
             None => view! { <span></span> }.into_any(),
         }}
-        <span class=due_chip_class(days)>{due_phrase(days)}</span>
+        <span class=due_chip_class(days) title=due_hint(&item)>{format::due_phrase(due_label(item.kind), days)}</span>
         {if linked { view! { <Icon name="chevron-right" class="icon--s drow__chev"/> }.into_any() } else { view! { <span></span> }.into_any() }}
     };
     match href {

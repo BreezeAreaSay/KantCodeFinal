@@ -64,14 +64,20 @@
     });
   }
 
+  function pointId(p) {
+    var match = (p.href || "").match(/^\/appeals\/(\d+)/);
+    return match ? match[1] : "";
+  }
+
   /** Карточка одного обращения во всплывающем окне. */
   function itemHtml(p) {
     var head = '<div class="mpop__title">' + (p.n != null ? '<span class="mpop__n">' + (p.done ? "✓" : p.n) + "</span>" : "") + esc(p.title) + "</div>";
-    var meta = '<div class="mpop__meta">' + esc(p.address) + (p.due ? ' · <span class="' + esc(p.due_class) + '">' + esc(p.due) + "</span>" : "") + "</div>" +
+    var due = (p.due || "").split("\u001f");
+    var meta = '<div class="mpop__meta">' + esc(p.address) + (due[0] ? ' · <span class="' + esc(p.due_class) + '" title="' + esc(due[1] || "") + '">' + esc(due[0]) + "</span>" : "") + "</div>" +
       (p.who ? '<div class="mpop__meta">' + esc(p.who) + "</div>" : "");
     var act;
     if (p.n != null && !p.done && p.action) {
-      act = '<div class="mpop__step">Дело ' + p.n + " из плана: " + esc(p.step) + '</div><a class="btn btn--primary btn--s" href="' + esc(p.href) + '">' + esc(p.action) + "</a>";
+      act = '<div class="mpop__step">Дело ' + p.n + " из плана: " + esc(p.step) + '</div><a class="btn btn--primary btn--s" href="' + esc(p.href) + '">Открыть обращение →</a>';
     } else {
       act = '<a class="mpop__link" href="' + esc(p.href) + '">Открыть обращение →</a>';
     }
@@ -88,6 +94,30 @@
     var all = false;
     var show = { crit: true, ser: true, calm: true, sig: true };
     var onFail = options && options.onFail;
+    var params = new URLSearchParams(window.location.search);
+    var selectedPoint = params.get("map_point");
+    var selectedHouse = params.get("map_house");
+    var restored = false;
+    var activeMap = null;
+    function saveMapState(event) {
+      var link = event.target instanceof Element && event.target.closest("a[href]");
+      if (!link || link.origin !== window.location.origin) return;
+      try {
+        var target = new URL(link.href);
+        var encoded = target.searchParams.get("back");
+        if (!encoded) return;
+        var back = new URL(window.atob(encoded), window.location.origin);
+        if (back.origin !== window.location.origin || back.pathname !== "/") return;
+        window.sessionStorage.setItem("inspector:home:filter", JSON.stringify(show));
+        window.sessionStorage.setItem("inspector:home:all", String(all));
+        if (!back.searchParams.has("map_point") && !back.searchParams.has("map_house")) {
+          back.searchParams.set(activeMap ? activeMap.key : "map_point", activeMap ? activeMap.id : "0");
+          target.searchParams.set("back", window.btoa(back.pathname + back.search + back.hash));
+          link.href = target.href;
+        }
+      } catch (_) {}
+    }
+    window.addEventListener("click", saveMapState, true);
 
     function visible(p) {
       return show[sevKey(p.severity)];
@@ -105,6 +135,9 @@
           var m = L.marker([s.lat, s.lon], { title: s.label, keyboard: false, icon: L.divIcon({ className: "", html: '<div class="sigpin">' + label + "</div>", iconSize: [0, 0] }) }).addTo(layer);
           m.bindPopup('<div class="mpop"><div class="mpop__item"><div class="mpop__title">' + esc(s.title) + '</div><div class="mpop__meta">' + esc(s.text) +
             '</div><a class="mpop__link" href="' + esc(s.href) + '">Открыть дом →</a></div></div>', { className: "mpop-wrap", maxWidth: 300, autoPanPaddingTopLeft: [16, 110], autoPanPaddingBottomRight: [16, 16] });
+          m.on("popupopen", function () { activeMap = { key: "map_house", id: String(s.id) }; });
+          m.on("popupclose", function () { activeMap = null; });
+          if (!restored && selectedHouse === String(s.id)) { m.openPopup(); restored = true; }
         });
       }
 
@@ -140,13 +173,12 @@
         var tail = scene.group_note == null ? " — можно ответить одним запросом в УК" : scene.group_note;
         var note = n > 1 ? '<div class="mpop__note">' + n + " " + word + " по этому дому" + esc(tail) + "</div>" : "";
         m.bindPopup('<div class="mpop">' + note + body + "</div>", { className: "mpop-wrap", maxWidth: 320, minWidth: 240, maxHeight: 320, autoPanPaddingTopLeft: [16, 110], autoPanPaddingBottomRight: [16, 16] });
+        m.on("popupopen", function () { activeMap = { key: "map_point", id: pointId(g.items[0]) }; });
+        m.on("popupclose", function () { activeMap = null; });
+        if (!restored && g.items.some(function (p) { return selectedPoint === pointId(p); })) { m.openPopup(); restored = true; }
         m.on("mouseover", function () { rows(ns, true); });
         m.on("mouseout", function () { rows(ns, false); });
-        m.on("click", function () {
-          if (!ns.length) return;
-          var row = document.querySelector('.todo[data-n="' + ns[0] + '"]');
-          if (row) row.scrollIntoView({ block: "nearest", behavior: "smooth" });
-        });
+
       });
     }
 
@@ -204,6 +236,7 @@
       },
       destroy: function () {
         alive = false;
+        window.removeEventListener("click", saveMapState, true);
         if (resize) resize.disconnect();
         if (map) map.remove();
         map = null;

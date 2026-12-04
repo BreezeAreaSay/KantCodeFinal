@@ -80,7 +80,7 @@ fn Related(appeal: Appeal) -> impl IntoView {
                                 };
                                 view! {
                                     <li>
-                                        <A href=routes::appeal(r.id)>{format!("№ {}", r.id)}</A>
+                                        <A href=move || routes::with_back(&routes::appeal(r.id), &here.get())>{format!("№ {}", r.id)}</A>
                                         {format!(" «{}» — {state}", r.problem.label)}
                                     </li>
                                 }
@@ -238,7 +238,7 @@ fn House(appeal: Appeal) -> impl IntoView {
                 // предписания в прототипе выдуманы: пометка стоит у каждого
                 let demo = (t.kind == TimelineKind::Prescription).then(|| view! { " "<DemoTag/> });
                 let what = match t.appeal_id {
-                    Some(id) => view! { <A href=routes::appeal(id)>{what}</A> }.into_any(),
+                    Some(id) => view! { <A href=move || routes::with_back(&routes::appeal(id), &here.get())>{what}</A> }.into_any(),
                     None => view! { <span>{what}{demo}</span> }.into_any(),
                 };
                 view! { <li><time>{date}</time>{what}</li> }

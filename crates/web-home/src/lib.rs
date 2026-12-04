@@ -63,10 +63,7 @@ fn chip_for(item: &PlanItem) -> Option<(&'static str, String)> {
         return None;
     }
     match item.days_left.map(i64::from) {
-        Some(d) if d < 0 => Some(("chip chip--critical", "срок вышел".into())),
-        Some(0) => Some(("chip chip--critical", "сегодня".into())),
-        Some(1) => Some(("chip chip--critical", "завтра".into())),
-        Some(d) if d <= 5 => Some((due_chip_class(d), format::count(d, format::DAYS))),
+        Some(d) if d <= 5 => Some((due_chip_class(d), format::reply_phrase(d))),
         _ => None,
     }
 }
@@ -122,7 +119,7 @@ fn plan_row(item: PlanItem, n: usize, next: bool, hl: RwSignal<Option<usize>>, t
                 <span class="todo__about">{item.about}</span>
             </span>
             {match (chip, item.code.as_str()) {
-                (Some((class, text)), _) => view! { <span class=class>{text}</span> }.into_any(),
+                (Some((class, text)), _) => view! { <span class=class title=item.days_left.and_then(|d| today.checked_add_signed(chrono::Duration::days(i64::from(d)))).map(|date| format::reply_due_hint(date, i64::from(item.days_left.unwrap_or_default())))>{text}</span> }.into_any(),
                 (None, "visits") => view! { <Icon name="route" class="icon--s todo__icon"/> }.into_any(),
                 _ => view! { <span></span> }.into_any(),
             }}
@@ -434,9 +431,9 @@ fn scene_of(o: &Overview) -> Scene {
                 done: plan.is_some_and(|i| i.done),
                 title: if p.label.is_empty() { format!("Обращение № {}", p.appeal_id) } else { p.label.clone() },
                 address: p.address.as_deref().map(format::address_short).unwrap_or_else(|| "адрес не указан".into()),
-                due: format::reply_phrase(days),
+                due: format!("{}\u{1f}{}", format::reply_phrase(days), o.today.checked_add_signed(chrono::Duration::days(days)).map(|d| format::reply_due_hint(d, days)).unwrap_or_default()),
                 due_class: due_chip_class(days).to_string(),
-                href: home_appeal(p.appeal_id, plan.filter(|i| !i.done).map(|i| i.code.as_str())),
+                href: routes::with_back(&routes::appeal(p.appeal_id), &format!("/?map_point={}", p.appeal_id)),
                 step: plan.map(|i| i.title.clone()).unwrap_or_default(),
                 action: plan.filter(|i| !i.done).map(|i| action(&i.code).1.to_string()).unwrap_or_default(),
                 who: String::new(),
@@ -452,6 +449,7 @@ fn scene_of(o: &Overview) -> Scene {
             let address = format::address_short(&h.address);
             let uk = h.uk_name.as_deref().map(|n| format!(" · {}", format::company_short(n))).unwrap_or_default();
             Ring {
+                id: h.house_id,
                 lat: p.lat,
                 lon: p.lon,
                 label: format!("{address} · {}", format::count(h.applicants_90d, RESIDENTS)),
@@ -463,7 +461,7 @@ fn scene_of(o: &Overview) -> Scene {
                     format::number(h.applicants_90d),
                     format::plural(h.applicants_90d, ["жилец", "жильца", "жильцов"]),
                 ),
-                href: routes::with_back(&routes::house(h.house_id), routes::HOME),
+                href: routes::with_back(&routes::house(h.house_id), &format!("/?map_house={}", h.house_id)),
             }
         })
         .collect();
@@ -482,6 +480,19 @@ pub fn HomePage() -> impl IntoView {
     let hl = RwSignal::new(None::<usize>);
     let filter = RwSignal::new(Filter::default());
     let all = RwSignal::new(false);
+    let query = leptos_router::hooks::use_query_map();
+    let restored_map = StoredValue::new(false);
+    Effect::new(move |_| {
+        let returning = query.with(|q| q.get_str("map_point").is_some() || q.get_str("map_house").is_some());
+        if !returning || restored_map.get_value() { return; }
+        restored_map.set_value(true);
+        if let Some(saved) = window().session_storage().ok().flatten() {
+            if let Some(value) = saved.get_item("inspector:home:filter").ok().flatten().and_then(|s| serde_json::from_str::<Filter>(&s).ok()) {
+                filter.set(value);
+            }
+            all.set(saved.get_item("inspector:home:all").ok().flatten().as_deref() == Some("true"));
+        }
+    });
     let scene = Memo::new(move |_| day(overview, scene_of).unwrap_or_default());
     let map_note = move || {
         let s = scene.get();
@@ -585,10 +596,10 @@ mod tests {
 
     #[test]
     fn chips() {
-        assert_eq!(chip_for(&item(1, Some(-2))).map(|c| c.1), Some("срок вышел".to_string()));
-        assert_eq!(chip_for(&item(1, Some(1))).map(|c| c.1), Some("завтра".to_string()));
+        assert_eq!(chip_for(&item(1, Some(-2))).map(|c| c.1), Some("ответ · −2 дн.".to_string()));
+        assert_eq!(chip_for(&item(1, Some(1))).map(|c| c.1), Some("ответ · завтра".to_string()));
         assert_eq!(chip_for(&item(3, Some(12))), None);
-        assert_eq!(chip_for(&item(1, Some(4))).map(|c| c.1), Some("4 дня".to_string()));
+        assert_eq!(chip_for(&item(1, Some(4))).map(|c| c.1), Some("ответ · 4 дн.".to_string()));
         assert_eq!(chip_for(&item(1, Some(20))), None);
         let mut done = item(3, Some(0));
         done.done = true;
