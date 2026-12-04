@@ -4,7 +4,9 @@
 //! Чистые функции: на вход число открытых обращений у каждого и закрепление за округами, на выход решение.
 //! Правило — docs/api.md, раздел «Нагрузка и перераспределение».
 //! Везде одно и то же: обращение достаётся наименее загруженному из тех, кто закреплён за его округом; если за округом
-//! никого нет или округ не определился, — наименее загруженному из всех.
+//! никого нет или округ не определился, — наименее загруженному из всех. Обращения одного дома держит один инспектор:
+//! если по дому уже есть открытые у инспектора этого округа, новое обращение идёт ему, а при разовой раздаче все открытые
+//! обращения дома уходят вместе.
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,6 +23,20 @@ pub fn least_loaded(pool: &[i32], open: &[(i32, i64)]) -> Option<i32> {
             .map(|&(id, _)| id)
     };
     pick(Some(pool)).or_else(|| pick(None))
+}
+
+/// Кому отдать новое обращение дома: тому из закреплённых за округом (`pool`), у кого по этому дому уже больше всего
+/// открытых (`holders` — пары (специалист, открытых по дому)); если таких нет — наименее загруженному из `pool`
+/// ([`least_loaded`]). При равенстве побеждает менее загруженный, затем меньший номер. Пул пустой — округ не определился
+/// или за ним никого нет, тогда привязка к дому действует на любого специалиста из `open`.
+pub fn for_new_appeal(pool: &[i32], open: &[(i32, i64)], holders: &[(i32, i64)]) -> Option<i32> {
+    let load = |id: i32| open.iter().find(|&&(who, _)| who == id).map(|&(_, n)| n);
+    holders
+        .iter()
+        .filter(|&&(id, n)| n > 0 && load(id).is_some() && (pool.is_empty() || pool.contains(&id)))
+        .min_by_key(|&&(id, n)| (std::cmp::Reverse(n), load(id), id))
+        .map(|&(id, _)| id)
+        .or_else(|| least_loaded(pool, open))
 }
 
 /// Одна передача: обращение, от кого и кому.
@@ -116,6 +132,8 @@ pub fn plan<'a, 'p, A>(
 #[derive(Debug, Clone)]
 pub struct Share {
     pub id: i64,
+    /// Дом обращения: открытые обращения одного дома раздаются вместе. `None` — дома нет, обращение раздаётся одно.
+    pub house: Option<i64>,
     /// Код округа (пять знаков ОКТМО); `None` — округ не определился.
     pub district: Option<String>,
     /// У кого обращение сейчас.
@@ -124,48 +142,100 @@ pub struct Share {
     pub fixed: bool,
 }
 
-/// Разовая раздача всех открытых обращений заново: счёт у всех начинается с нуля, закреплённые за специалистом
-/// обращения (`fixed`) в нём уже учтены, остальные идут по очереди — сначала те, у кого выбор уже (меньше закреплённых
-/// за округом), и каждое достаётся наименее загруженному из закреплённых за его округом. При равной загрузке
-/// остаётся тот, у кого обращение уже есть: лишних передач меньше. Возвращает пары (обращение, кому) только для тех,
-/// у кого получатель изменился.
+/// Открытые обращения одного дома (или одно обращение без дома), которые раздаются вместе.
+struct Group<'a> {
+    members: Vec<&'a Share>,
+    /// Округ группы: первый определившийся среди обращений по номеру.
+    district: Option<&'a String>,
+    /// У кого остаётся вся группа, если в ней есть закреплённое обращение: у кого таких больше, при равенстве — меньший номер.
+    holder: Option<i32>,
+}
+
+impl Group<'_> {
+    fn held_by(&self, id: i32) -> usize {
+        self.members.iter().filter(|m| m.current == Some(id)).count()
+    }
+}
+
+/// Разовая раздача всех открытых обращений заново: счёт у всех начинается с нуля. Обращения одного дома — одна группа,
+/// её ведёт один специалист. Группа с закреплённым обращением (`fixed`: контрольное мероприятие ведёт один человек от
+/// начала до конца) достаётся его специалисту, а само закреплённое обращение остаётся у своего, даже если в доме
+/// их ведут двое. Остальные группы идут по очереди — сначала те, у кого выбор
+/// уже (меньше закреплённых за округом), в округе сначала крупные — и каждая достаётся наименее загруженному из
+/// закреплённых за её округом. При равной загрузке остаётся тот, у кого уже больше обращений группы: лишних передач
+/// меньше. Возвращает пары (обращение, кому) только для тех, у кого получатель изменился.
 pub fn rebalance(inspectors: &[i32], pools: &Pools, appeals: &[Share]) -> Vec<(i64, i32)> {
+    let mut by_house: std::collections::BTreeMap<(i64, i64), Vec<&Share>> = std::collections::BTreeMap::new();
+    for appeal in appeals {
+        let key = appeal.house.map_or((0, appeal.id), |house| (house, 0));
+        by_house.entry(key).or_default().push(appeal);
+    }
+    let mut groups: Vec<Group> = by_house
+        .into_values()
+        .map(|mut members| {
+            members.sort_by_key(|m| m.id);
+            let district = members.iter().find_map(|m| m.district.as_ref());
+            let mut fixed: Vec<i32> = members.iter().filter(|m| m.fixed).filter_map(|m| m.current).collect();
+            fixed.sort_unstable();
+            let holder = fixed
+                .iter()
+                .max_by_key(|&&id| (fixed.iter().filter(|&&f| f == id).count(), std::cmp::Reverse(id)))
+                .copied();
+            Group { members, district, holder }
+        })
+        .collect();
     let mut open: Vec<(i32, i64)> = inspectors.iter().map(|&id| (id, 0)).collect();
-    for fixed in appeals.iter().filter(|a| a.fixed) {
-        if let Some(entry) = open.iter_mut().find(|(id, _)| Some(*id) == fixed.current) {
-            entry.1 += 1;
+    let mut owner: HashMap<i64, i32> = HashMap::new();
+    let mut take = |open: &mut Vec<(i32, i64)>, group: &Group, to: i32| {
+        for member in &group.members {
+            // обращение с назначенным КНМ остаётся у своего специалиста, даже если в доме их ведут двое
+            let who = if member.fixed { member.current.unwrap_or(to) } else { to };
+            if let Some(entry) = open.iter_mut().find(|(id, _)| *id == who) {
+                entry.1 += 1;
+            }
+            owner.insert(member.id, who);
+        }
+    };
+    for group in groups.iter().filter(|g| g.holder.is_some()) {
+        if let Some(holder) = group.holder {
+            take(&mut open, group, holder);
         }
     }
-    let pool_size = |a: &Share| a.district.as_ref().and_then(|d| pools.get(d)).map_or(usize::MAX, Vec::len);
-    let mut queue: Vec<&Share> = appeals.iter().filter(|a| !a.fixed).collect();
-    queue.sort_by(|a, b| (pool_size(a), &a.district, a.id).cmp(&(pool_size(b), &b.district, b.id)));
-    let mut moves = Vec::new();
-    for appeal in queue {
-        let pool = appeal.district.as_ref().and_then(|d| pools.get(d)).map_or(&[][..], Vec::as_slice);
-        // кандидаты: пул округа или, если его нет, все специалисты; своего берём при равенстве загрузки
-        let candidates: Vec<(i32, i64)> = open
+    groups.retain(|g| g.holder.is_none());
+    let pool_of = |g: &Group| g.district.and_then(|d| pools.get(d)).map_or(&[][..], Vec::as_slice);
+    let pool_size = |g: &Group| if pool_of(g).is_empty() { usize::MAX } else { pool_of(g).len() };
+    groups.sort_by(|a, b| {
+        (pool_size(a), a.district, std::cmp::Reverse(a.members.len()), a.members[0].id)
+            .cmp(&(pool_size(b), b.district, std::cmp::Reverse(b.members.len()), b.members[0].id))
+    });
+    for group in &groups {
+        let pool = pool_of(group);
+        // кандидаты: пул округа или, если его нет, все специалисты
+        let mut candidates: Vec<(i32, i64)> = open
             .iter()
             .copied()
             .filter(|&(id, _)| pool.is_empty() || pool.contains(&id))
             .collect();
-        let candidates = if candidates.is_empty() { open.clone() } else { candidates };
-        let Some(&(_, least)) = candidates.iter().min_by_key(|&&(id, load)| (load, id)) else {
+        if candidates.is_empty() {
+            candidates = open.clone();
+        }
+        let Some(least) = candidates.iter().map(|&(_, load)| load).min() else {
             continue;
         };
+        // при равной загрузке — тот, у кого уже больше обращений группы, затем меньший номер
         let to = candidates
             .iter()
-            .find(|&&(id, load)| load == least && Some(id) == appeal.current)
-            .or_else(|| candidates.iter().filter(|&&(_, load)| load == least).min_by_key(|&&(id, _)| id))
+            .filter(|&&(_, load)| load == least)
+            .max_by_key(|&&(id, _)| (group.held_by(id), std::cmp::Reverse(id)))
             .map(|&(id, _)| id);
-        let Some(to) = to else { continue };
-        if let Some(entry) = open.iter_mut().find(|(id, _)| *id == to) {
-            entry.1 += 1;
-        }
-        if Some(to) != appeal.current {
-            moves.push((appeal.id, to));
+        if let Some(to) = to {
+            take(&mut open, group, to);
         }
     }
-    moves
+    appeals
+        .iter()
+        .filter_map(|a| owner.get(&a.id).filter(|&&to| Some(to) != a.current).map(|&to| (a.id, to)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -266,7 +336,12 @@ mod tests {
     }
 
     fn share(id: i64, district: Option<&str>, current: i32, fixed: bool) -> Share {
-        Share { id, district: district.map(str::to_string), current: Some(current), fixed }
+        Share { id, house: None, district: district.map(str::to_string), current: Some(current), fixed }
+    }
+
+    fn at_house(house: i64, mut s: Share) -> Share {
+        s.house = Some(house);
+        s
     }
 
     #[test]
@@ -299,5 +374,79 @@ mod tests {
         let moves = rebalance(&[1, 2], &Pools::new(), &appeals);
         let to_second = moves.iter().filter(|m| m.1 == 2).count();
         assert_eq!(to_second, 2);
+    }
+
+    #[test]
+    fn new_appeal_follows_the_house_inside_the_district() {
+        let open = [(1, 9), (2, 3), (3, 4), (17, 0)];
+        let pool = [1, 2, 3];
+        // по дому открыто у 3 (две) и у 1 (одно): идёт тому, у кого больше, хоть он и не самый свободный
+        assert_eq!(for_new_appeal(&pool, &open, &[(1, 1), (3, 2)]), Some(3));
+        // при равенстве — менее загруженный
+        assert_eq!(for_new_appeal(&pool, &open, &[(1, 2), (3, 2)]), Some(3));
+        // ведущий дом из другого округа не в счёт: наименее загруженный из пула
+        assert_eq!(for_new_appeal(&pool, &open, &[(17, 5)]), Some(2));
+        // по дому ничего не открыто
+        assert_eq!(for_new_appeal(&pool, &open, &[]), Some(2));
+        // округа нет: привязка к дому действует на любого
+        assert_eq!(for_new_appeal(&[], &open, &[(17, 5)]), Some(17));
+        assert_eq!(for_new_appeal(&[], &open, &[]), Some(17));
+    }
+
+    #[test]
+    fn rebalance_keeps_a_house_with_one_inspector() {
+        let pools: Pools = [("A".to_string(), vec![1, 2])].into();
+        // дом 10: три обращения у разных; дом 11: одно у второго; одиночные 4–6 у третьего
+        let mut appeals = vec![
+            at_house(10, share(1, Some("A"), 1, false)),
+            at_house(10, share(2, Some("A"), 2, false)),
+            at_house(10, share(3, Some("A"), 2, false)),
+            at_house(11, share(4, Some("A"), 2, false)),
+        ];
+        appeals.extend((5..=7).map(|id| share(id, Some("A"), 3, false)));
+        let moves = rebalance(&[1, 2, 3], &pools, &appeals);
+        let mut owner: HashMap<i64, i32> = appeals.iter().map(|a| (a.id, a.current.unwrap())).collect();
+        for (id, to) in &moves {
+            owner.insert(*id, *to);
+        }
+        // дом 10 целиком у одного; он остался у второго, у которого уже было два из трёх
+        assert!(owner[&1] == owner[&2] && owner[&2] == owner[&3], "{owner:?}");
+        assert_eq!(owner[&2], 2);
+        // нагрузка: у второго дом из трёх, остальные четыре идут к первому — семь обращений делятся 4 и 3
+        let count = |who: i32| owner.values().filter(|&&o| o == who).count();
+        assert_eq!(count(3), 0, "все обращения округа A только у 1 и 2");
+        assert_eq!((count(1), count(2)), (4, 3));
+        // дом 10 не раздвоился и после повторной раздачи
+        let again: Vec<Share> = appeals.iter().map(|a| Share { current: Some(owner[&a.id]), ..a.clone() }).collect();
+        assert!(rebalance(&[1, 2, 3], &pools, &again).is_empty());
+    }
+
+    #[test]
+    fn rebalance_gives_the_whole_house_to_the_holder_of_a_fixed_appeal() {
+        let pools: Pools = [("A".to_string(), vec![1, 2])].into();
+        let appeals = vec![
+            at_house(10, share(1, Some("A"), 1, false)),
+            at_house(10, share(2, Some("A"), 3, true)),
+            at_house(10, share(3, Some("A"), 2, false)),
+        ];
+        let mut moves = rebalance(&[1, 2, 3], &pools, &appeals);
+        moves.sort_unstable();
+        // КНМ у третьего: дом остаётся у него, хотя он не закреплён за округом
+        assert_eq!(moves, [(1, 3), (3, 3)]);
+    }
+
+    #[test]
+    fn rebalance_does_not_take_a_fixed_appeal_away_from_its_inspector() {
+        let pools: Pools = [("A".to_string(), vec![1, 2])].into();
+        // в доме два КНМ у разных: больше у третьего (два), у первого одно — оно остаётся у первого
+        let appeals = vec![
+            at_house(10, share(1, Some("A"), 1, true)),
+            at_house(10, share(2, Some("A"), 3, true)),
+            at_house(10, share(3, Some("A"), 3, true)),
+            at_house(10, share(4, Some("A"), 2, false)),
+        ];
+        let moves = rebalance(&[1, 2, 3], &pools, &appeals);
+        // не закреплённое идёт к тому, у кого их больше всех, закреплённые не двигаются
+        assert_eq!(moves, [(4, 3)]);
     }
 }

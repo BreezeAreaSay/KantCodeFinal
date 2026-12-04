@@ -295,8 +295,12 @@ async fn run(args: &[String]) -> Result<(), String> {
                 done.open, done.kept, done.moved, done.no_district
             );
             println!(
-                "у инспектора открытых: было от {} до {}, стало от {} до {}",
-                done.before.0, done.before.1, done.after.0, done.after.1
+                "у инспектора открытых: было от {} до {}, стало от {} до {}; домов, где обращения ведут двое (у одного назначено КНМ): {}",
+                done.before.0, done.before.1, done.after.0, done.after.1, done.split_houses
+            );
+            println!(
+                "демо-предписаний {}: передано другому инспектору {}",
+                done.prescriptions, done.prescriptions_moved
             );
             Ok(())
         }

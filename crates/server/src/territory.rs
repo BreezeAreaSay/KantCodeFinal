@@ -2,16 +2,17 @@
 //!
 //! - `inspector districts` (и сервер при запуске, если таблица пуста) закрепляет 22 округа за инспекторами
 //!   пропорционально открытым обращениям: [`seed`];
-//! - новое обращение уходит наименее загруженному из закреплённых за его округом: [`pick`];
-//! - `inspector rebalance` раздаёт открытые обращения заново по тому же правилу и пишет передачи в журнал:
-//!   [`rebalance_open`].
+//! - новое обращение уходит тому из закреплённых за его округом, кто уже ведёт открытые по этому дому, а если таких нет —
+//!   наименее загруженному: [`pick`];
+//! - `inspector rebalance` раздаёт открытые обращения заново по тому же правилу (обращения одного дома — одному
+//!   инспектору), пишет передачи в журнал и переназначает демо-предписания: [`rebalance_open`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::NaiveDate;
 use deadpool_postgres::GenericClient;
 use inspector_domain::districts::{self, DISTRICTS};
-use inspector_domain::workload::{Pools, Share, least_loaded, rebalance};
+use inspector_domain::workload::{Pools, Share, for_new_appeal, rebalance};
 use inspector_dto::{EventType, InspectorId};
 use serde_json::json;
 use tokio_postgres::Row;
@@ -79,10 +80,32 @@ pub fn pool<'p>(pools: &'p Pools, district: Option<&str>) -> &'p [InspectorId] {
     district.and_then(|d| pools.get(d)).map_or(&[], Vec::as_slice)
 }
 
-/// Кому отдать новое обращение округа `district`: наименее загруженному из закреплённых за ним, иначе — из всех.
+/// Кто ведёт открытые обращения дома и сколько: пары (инспектор, открытых по дому).
+pub async fn house_holders(db: &impl GenericClient, house_id: Option<i64>) -> ApiResult<Vec<(InspectorId, i64)>> {
+    let Some(house_id) = house_id.filter(|&id| id != 0) else {
+        return Ok(Vec::new());
+    };
+    db::rows(
+        db,
+        "select assignee, count(*) as n from appeals where is_open and house_id = $1 and assignee is not null group by assignee",
+        &[&house_id],
+    )
+    .await?
+    .iter()
+    .map(|r| Ok((r.try_get("assignee")?, r.try_get("n")?)))
+    .collect()
+}
+
+/// Кому отдать новое обращение округа `district`: тому из закреплённых за ним, у кого уже есть открытые по этому дому
+/// (`holders`); иначе наименее загруженному из закреплённых, а если округа нет, — из всех.
 /// `open` — открытых у каждого инспектора; выбранному счёт растёт, чтобы подряд пришедшие не ушли одному.
-pub fn pick(pools: &Pools, district: Option<&str>, open: &mut [(InspectorId, i64)]) -> Option<InspectorId> {
-    let who = least_loaded(pool(pools, district), open)?;
+pub fn pick(
+    pools: &Pools,
+    district: Option<&str>,
+    open: &mut [(InspectorId, i64)],
+    holders: &[(InspectorId, i64)],
+) -> Option<InspectorId> {
+    let who = for_new_appeal(pool(pools, district), open, holders)?;
     if let Some(entry) = open.iter_mut().find(|(id, _)| *id == who) {
         entry.1 += 1;
     }
@@ -176,15 +199,22 @@ pub struct Rebalanced {
     pub after: (i64, i64),
     /// Без округа: определились только по нагрузке.
     pub no_district: usize,
+    /// Домов, где открытые обращения остались у разных инспекторов: у одного из них назначено КНМ, у другого нет.
+    pub split_houses: usize,
+    /// Демо-предписаний всего и сколько из них передано другому инспектору.
+    pub prescriptions: usize,
+    pub prescriptions_moved: usize,
 }
 
 fn spread(load: &BTreeMap<InspectorId, i64>) -> (i64, i64) {
     (load.values().copied().min().unwrap_or(0), load.values().copied().max().unwrap_or(0))
 }
 
-/// Разовая раздача открытых обращений по округам: каждое достаётся наименее загруженному из закреплённых за его округом.
-/// С `apply = false` только считает. Обращения с назначенным контрольным мероприятием остаются у своих.
-/// Каждая передача пишется в журнал событием «передано» без автора (его нет: решила система) с пометкой в заметке.
+/// Разовая раздача открытых обращений по округам: обращения одного дома достаются одному инспектору — наименее
+/// загруженному из закреплённых за округом дома. С `apply = false` только считает. Дом с назначенным контрольным
+/// мероприятием остаётся у инспектора, который его ведёт. Каждая передача пишется в журнал событием «передано» без автора
+/// (его нет: решила система) с пометкой в заметке. После обращений переназначаются демо-предписания:
+/// [`reassign_prescriptions`].
 pub async fn rebalance_open(db: &impl GenericClient, app: &App, today: NaiveDate, apply: bool) -> ApiResult<Rebalanced> {
     let pools = load_pools(db).await?;
     if pools.is_empty() {
@@ -203,7 +233,7 @@ pub async fn rebalance_open(db: &impl GenericClient, app: &App, today: NaiveDate
     )
     .await?;
     let mut shares = Vec::with_capacity(rows.len());
-    let mut houses = std::collections::HashMap::new();
+    let mut houses = HashMap::new();
     let mut before: BTreeMap<InspectorId, i64> = inspectors.iter().map(|&id| (id, 0)).collect();
     for row in &rows {
         let id: i64 = row.try_get("id")?;
@@ -211,18 +241,26 @@ pub async fn rebalance_open(db: &impl GenericClient, app: &App, today: NaiveDate
         if let Some(entry) = current.and_then(|c| before.get_mut(&c)) {
             *entry += 1;
         }
-        houses.insert(id, row.try_get::<_, Option<i64>>("house_id")?);
-        shares.push(Share { id, district: row_district(row)?.map(str::to_string), current, fixed: row.try_get("fixed")? });
+        let house: Option<i64> = row.try_get::<_, Option<i64>>("house_id")?.filter(|&h| h != 0);
+        houses.insert(id, house);
+        shares.push(Share { id, house, district: row_district(row)?.map(str::to_string), current, fixed: row.try_get("fixed")? });
     }
     let moves = rebalance(&inspectors, &pools, &shares);
-    let mut after = before.clone();
-    let district_of: std::collections::HashMap<i64, Option<&str>> = shares.iter().map(|s| (s.id, s.district.as_deref())).collect();
-    let current_of: std::collections::HashMap<i64, Option<InspectorId>> = shares.iter().map(|s| (s.id, s.current)).collect();
+    let district_of: HashMap<i64, Option<&str>> = shares.iter().map(|s| (s.id, s.district.as_deref())).collect();
+    let current_of: HashMap<i64, Option<InspectorId>> = shares.iter().map(|s| (s.id, s.current)).collect();
+    // у кого каждое обращение после раздачи
+    let mut owner = current_of.clone();
     for &(id, to) in &moves {
-        if let Some(entry) = current_of[&id].and_then(|c| after.get_mut(&c)) {
-            *entry -= 1;
+        owner.insert(id, Some(to));
+    }
+    let mut after: BTreeMap<InspectorId, i64> = inspectors.iter().map(|&id| (id, 0)).collect();
+    let mut by_house: HashMap<i64, HashMap<InspectorId, i64>> = HashMap::new();
+    for share in &shares {
+        let Some(who) = owner[&share.id] else { continue };
+        *after.entry(who).or_default() += 1;
+        if let Some(house) = share.house {
+            *by_house.entry(house).or_default().entry(who).or_default() += 1;
         }
-        *after.entry(to).or_default() += 1;
     }
     if apply && !moves.is_empty() {
         for &(id, to) in &moves {
@@ -238,6 +276,7 @@ pub async fn rebalance_open(db: &impl GenericClient, app: &App, today: NaiveDate
         let ids: Vec<i64> = moves.iter().map(|m| m.0).collect();
         recompute(db, app, Some(&ids), today).await?;
     }
+    let (prescriptions, prescriptions_moved) = reassign_prescriptions(db, &pools, &by_house, &after, apply).await?;
     Ok(Rebalanced {
         open: shares.len(),
         kept: shares.iter().filter(|s| s.fixed).count(),
@@ -245,7 +284,57 @@ pub async fn rebalance_open(db: &impl GenericClient, app: &App, today: NaiveDate
         before: spread(&before),
         after: spread(&after),
         no_district: shares.iter().filter(|s| s.district.is_none() || pool(&pools, s.district.as_deref()).is_empty()).count(),
+        split_houses: by_house.values().filter(|who| who.len() > 1).count(),
+        prescriptions,
+        prescriptions_moved,
     })
+}
+
+/// Демо-предписания (`is_demo`) переходят к инспектору, который ведёт дом: у кого по нему больше открытых обращений
+/// (при равенстве — меньший номер). Если дом никто не ведёт — наименее загруженному из закреплённых за округом дома:
+/// нагрузка — открытые обращения плюс предписания, уже розданные в этом проходе. Настоящие предписания не трогаем.
+/// Предписание без дома, с неопределившимся округом или округом без закреплённых остаётся как есть.
+/// Возвращает, сколько демо-предписаний всего и сколько из них сменили инспектора; без `apply` ничего не записывает.
+async fn reassign_prescriptions(
+    db: &impl GenericClient,
+    pools: &Pools,
+    by_house: &HashMap<i64, HashMap<InspectorId, i64>>,
+    open_after: &BTreeMap<InspectorId, i64>,
+    apply: bool,
+) -> ApiResult<(usize, usize)> {
+    let rows = db::rows(
+        db,
+        "select p.id, p.inspector, p.house_id, coalesce(h.municipality, '') as municipality,
+                coalesce(h.territory, '') as territory, coalesce(h.address, '') as address
+           from prescriptions p left join houses h on h.id = p.house_id
+          where p.is_demo order by p.id",
+        &[],
+    )
+    .await?;
+    let mut load = open_after.clone();
+    let mut moved = 0;
+    for row in &rows {
+        let id: String = row.try_get("id")?;
+        let current: Option<InspectorId> = row.try_get("inspector")?;
+        let house: Option<i64> = row.try_get("house_id")?;
+        let leader = house.and_then(|h| by_house.get(&h)).and_then(|who| {
+            who.iter().max_by_key(|&(&inspector, &n)| (n, std::cmp::Reverse(inspector))).map(|(&inspector, _)| inspector)
+        });
+        let district = districts::locate(row.try_get("municipality")?, row.try_get("territory")?, "", row.try_get("address")?)
+            .map(|i| DISTRICTS[i].0);
+        let chosen = leader.or_else(|| {
+            pool(pools, district).iter().copied().filter(|who| load.contains_key(who)).min_by_key(|who| (load[who], *who))
+        });
+        let Some(chosen) = chosen else { continue };
+        *load.entry(chosen).or_default() += 1;
+        if Some(chosen) != current {
+            moved += 1;
+            if apply {
+                db::exec(db, "update prescriptions set inspector = $1 where id = $2", &[&chosen, &id]).await?;
+            }
+        }
+    }
+    Ok((rows.len(), moved))
 }
 
 #[cfg(test)]
@@ -260,20 +349,32 @@ mod tests {
     fn new_appeal_goes_to_the_least_loaded_of_its_district() {
         let mut open = vec![(1, 5), (2, 3), (3, 3), (17, 40)];
         // Калининград: у 2 и 3 по три — меньший номер; следующее уходит уже третьему
-        assert_eq!(pick(&pools(), Some("27701"), &mut open), Some(2));
-        assert_eq!(pick(&pools(), Some("27701"), &mut open), Some(3));
+        assert_eq!(pick(&pools(), Some("27701"), &mut open, &[]), Some(2));
+        assert_eq!(pick(&pools(), Some("27701"), &mut open, &[]), Some(3));
         // у единственного закреплённого за округом, хоть он и самый загруженный
-        assert_eq!(pick(&pools(), Some("27510"), &mut open), Some(17));
+        assert_eq!(pick(&pools(), Some("27510"), &mut open, &[]), Some(17));
         assert_eq!(open, [(1, 5), (2, 4), (3, 4), (17, 41)]);
+    }
+
+    #[test]
+    fn new_appeal_goes_to_whoever_already_leads_the_house_in_the_district() {
+        let mut open = vec![(1, 9), (2, 3), (3, 4), (17, 0)];
+        // дом ведёт первый, хотя он самый загруженный: новое обращение дома — ему
+        assert_eq!(pick(&pools(), Some("27701"), &mut open, &[(1, 2)]), Some(1));
+        assert_eq!(open[0], (1, 10));
+        // дом ведёт 17-й, но он из другого округа: правило округа
+        assert_eq!(pick(&pools(), Some("27701"), &mut open, &[(17, 3)]), Some(2));
     }
 
     #[test]
     fn unknown_district_or_empty_pool_goes_to_everyone() {
         let fresh = || vec![(1, 5), (2, 3), (17, 1)];
-        assert_eq!(pick(&pools(), None, &mut fresh()), Some(17));
-        assert_eq!(pick(&pools(), Some("27999"), &mut fresh()), Some(17));
-        assert_eq!(pick(&Pools::new(), Some("27701"), &mut fresh()), Some(17));
-        assert_eq!(pick(&pools(), Some("27701"), &mut []), None);
+        assert_eq!(pick(&pools(), None, &mut fresh(), &[]), Some(17));
+        assert_eq!(pick(&pools(), Some("27999"), &mut fresh(), &[]), Some(17));
+        assert_eq!(pick(&Pools::new(), Some("27701"), &mut fresh(), &[]), Some(17));
+        assert_eq!(pick(&pools(), Some("27701"), &mut [], &[]), None);
+        // округ не определился, но дом кто-то ведёт: ему
+        assert_eq!(pick(&pools(), None, &mut fresh(), &[(1, 1)]), Some(1));
     }
 
     #[test]

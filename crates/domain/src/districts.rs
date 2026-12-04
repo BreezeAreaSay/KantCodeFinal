@@ -261,6 +261,31 @@ mod tests {
         }
     }
 
+    /// Открытых по округам в демо-данных (17.11.2026): Калининград — три четверти.
+    fn real_open() -> [i64; 22] {
+        let by_code = [
+            ("27701", 324), ("27503", 5), ("27705", 13), ("27506", 4), ("27507", 24), ("27510", 14), ("27514", 2), ("27515", 1),
+            ("27717", 8), ("27519", 4), ("27725", 3), ("27734", 4), ("27527", 1), ("27730", 8), ("27539", 5), ("27740", 1),
+        ];
+        let mut open = [0; 22];
+        for (code, n) in by_code {
+            open[index_of(code).unwrap()] = n;
+        }
+        open
+    }
+
+    #[test]
+    fn city_gets_sixteen_inspectors_at_the_real_share() {
+        // решение владельца: по доле обращений Калининграду достаётся 16 из 20 (15 целиком и один с соседями)
+        let owners = assign(&real_open(), 20, None);
+        let city = owners.iter().filter(|list| list.contains(&CITY)).count();
+        assert!((15..=16).contains(&city), "{city}: {owners:?}");
+        assert!(owners.iter().all(|list| !list.is_empty()));
+        // ровно 13 — только вручную
+        let manual = assign(&real_open(), 20, Some(13));
+        assert_eq!(manual.iter().filter(|list| list.contains(&CITY)).count(), 13 + usize::from(manual[13].contains(&CITY)));
+    }
+
     #[test]
     fn city_share_can_be_set_by_hand() {
         for k in [1, 5, 13, 19] {

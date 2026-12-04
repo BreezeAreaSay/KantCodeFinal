@@ -242,9 +242,9 @@ async fn house_for(
     Ok(house_id)
 }
 
-/// Кому отдать новое обращение: наименее загруженному из тех, кто закреплён за округом дома, а если округ не
-/// определился или за ним никого нет, — наименее загруженному из всех. Обращения, которые уже ведёт кто-то по этому
-/// дому, отдельно не учитываются: справедливая раздача важнее.
+/// Кому отдать новое обращение: тому из закреплённых за округом дома, кто уже ведёт открытые обращения по этому дому
+/// (обращения одного дома держит один инспектор); если таких нет — наименее загруженному из закреплённых, а если округ
+/// не определился или за ним никого нет, — наименее загруженному из всех.
 ///
 /// `batch` — загрузка файла: число открытых и закрепление уже прочитаны, счёт ведётся в памяти.
 async fn pick_assignee(
@@ -253,12 +253,14 @@ async fn pick_assignee(
     batch: Option<&mut Batch>,
 ) -> ApiResult<Option<InspectorId>> {
     let district = territory::locate_new(db, house_id.filter(|&id| id != 0), municipality, address).await?;
+    // кто уже ведёт открытые обращения этого дома: в загрузке файла сюда попадают и обращения, добавленные выше
+    let holders = territory::house_holders(db, house_id).await?;
     Ok(match batch {
-        Some(batch) => territory::pick(&batch.pools, district, &mut batch.load),
+        Some(batch) => territory::pick(&batch.pools, district, &mut batch.load, &holders),
         None => {
             let pools = territory::load_pools(db).await?;
             let mut open = open_by_inspector(db).await?;
-            territory::pick(&pools, district, &mut open)
+            territory::pick(&pools, district, &mut open, &holders)
         }
     })
 }
