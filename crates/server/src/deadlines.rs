@@ -121,17 +121,34 @@ pub async fn deadline_items(
 pub async fn deadlines(
     State(app): State<AppState>,
     q: Query,
+    axum::Extension(account): axum::Extension<inspector_dto::Account>,
 ) -> ApiResult<Json<DeadlinesResponse>> {
     let days = q.int("days")?.unwrap_or(14);
-    let assignee = q.int("assignee")?.map(inspector_id);
+    let assignee =
+        if account.role == inspector_dto::Role::Inspector {
+            Some(account.inspector_id.filter(|id| *id > 0).ok_or_else(|| {
+                crate::error::ApiError::bad_request("У инспектора не указан номер")
+            })?)
+        } else {
+            q.int("assignee")?.map(inspector_id)
+        };
     let limit = q.int_within("limit", 1000, None, Some(5000))?;
     let db = app.pool.get().await?;
     let today = db::today_of(&db).await?;
-    let until = plus_days(today, days);
+    let from = q.date("from")?;
+    let until = q.date("until")?.unwrap_or_else(|| plus_days(today, days));
+    if from.is_some_and(|from| from > until) {
+        return Err(crate::error::ApiError::bad_request("Неверный диапазон дат"));
+    }
     let mut items = deadline_items(&db, &app, today, Some(until), assignee).await?;
+    if let Some(from) = from {
+        items.retain(|item| item.date >= from);
+    }
     let (total, overdue) = (items.len(), items.iter().filter(|i| i.overdue).count());
     // отрицательный предел, как срез в Python, отбрасывает столько записей с конца
-    let keep = if limit < 0 {
+    let keep = if from.is_some() && q.date("until")?.is_some() && q.int("limit")?.is_none() {
+        total
+    } else if limit < 0 {
         total.saturating_sub(limit.unsigned_abs() as usize)
     } else {
         limit as usize

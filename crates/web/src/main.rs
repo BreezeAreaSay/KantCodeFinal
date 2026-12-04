@@ -107,6 +107,7 @@ fn Workspace(account: Account) -> impl IntoView {
                     view! { <Stub title="Входящие доступны администратору отдела"/> }.into_any()
                 }/>
                 <Route path=path!("/deadlines") view=DeadlinesPage/>
+                <Route path=path!("/calendar") view=DeadlinesPage/>
                 <Route path=path!("/visits") view=VisitsPage/>
                 <Route path=path!("/houses") view=HousesPage/>
                 <Route path=path!("/houses/:id") view=HousePage/>

@@ -191,7 +191,6 @@ macro_rules! check_enum {
 fn enums_keep_wire_values() {
     check_enum!(UkStatus, ["нет запроса", "письмо направлено", "ждём ответ", "ответа нет, срок вышел", "устранено", "не устранено"]);
     check_enum!(CitizenStatus, ["нет ответа", "промежуточный ответ", "итоговый ответ"]);
-    check_enum!(DeadlineKind, ["ответ заявителю", "ответ УК", "организовать проверку", "контрольное мероприятие", "срок предписания", "проверка предписания"]);
     check_enum!(VisitKind, ["проверка предписания", "контрольное мероприятие"]);
     check_enum!(TimelineKind, ["обращение", "действие", "дело", "предписание"]);
     check_enum!(EventType, ["uk_request_sent", "uk_letter_sent", "uk_answered", "citizen_answered", "knm_planned",
@@ -725,7 +724,7 @@ fn other_queries() {
     check_query(&CompanySearchQuery { search: "3906".into(), limit: None }, "search=3906");
     check_query(&HotHousesQuery { limit: Some(30) }, "limit=30");
     check_query(&HotHousesQuery::default(), "");
-    check_query(&DeadlinesQuery { days: Some(14), assignee: Some(8), limit: None }, "days=14&assignee=8");
+    check_query(&DeadlinesQuery { days: Some(14), assignee: Some(8), limit: None, ..Default::default() }, "days=14&assignee=8");
     check_query(&DeadlinesQuery::default(), "");
     check_query(
         &VisitsQuery { day: Some(date(2026, 11, 19)), inspector: Some(8), start_lat: Some(54.71), start_lon: Some(20.51), round_trip: None },
@@ -749,6 +748,21 @@ fn management_districts() {
     assert_eq!(answer.districts[0].inspectors[1], DistrictInspector { id: 8, open: 2 });
     assert_eq!(answer.districts[0].assigned, [3, 8]);
     assert!(serde_json::from_value::<DistrictsResponse>(json!({"today": "2026-11-17", "districts": []})).is_err());
+}
+
+#[test]
+fn unknown_deadline_kind_does_not_break_response() {
+    let expected = ["ответ заявителю", "ответ УК", "организовать проверку", "контрольное мероприятие", "срок предписания", "проверка предписания"];
+    assert_eq!(DeadlineKind::ALL.iter().map(|kind| kind.as_str()).collect::<Vec<_>>(), expected);
+    for &kind in DeadlineKind::ALL {
+        assert_eq!(serde_json::to_value(kind).unwrap(), json!(kind.as_str()));
+        assert_eq!(serde_json::from_value::<DeadlineKind>(json!(kind.as_str())).unwrap(), kind);
+        assert_eq!(kind.to_string(), kind.as_str());
+        assert_eq!(kind.as_str().parse::<DeadlineKind>().unwrap(), kind);
+    }
+    assert!("такого значения нет".parse::<DeadlineKind>().is_err());
+    let kind: DeadlineKind = serde_json::from_str("\"новый вид срока\"").unwrap();
+    assert_eq!(kind, DeadlineKind::Unknown);
 }
 
 #[test]
