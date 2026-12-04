@@ -56,7 +56,7 @@ pub async fn visits_of(
         });
     }
     const KNM: &str = "select a.id, a.subsubject, a.assignee, s.severity, h.id as house_id, h.address, h.lat, h.lon from appeal_state s join appeals a on a.id = s.appeal_id
-        join houses h on h.id = a.house_id where s.knm_date = $1 ";
+        join houses h on h.id = a.house_id where a.stage = 'inspector' and s.knm_date = $1 ";
     let knm = match &inspector {
         Some(i) => db::rows(db, &format!("{KNM}and a.assignee = $2"), &[&day, i]).await?,
         None => db::rows(db, KNM, &[&day]).await?,

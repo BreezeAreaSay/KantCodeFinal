@@ -139,3 +139,61 @@ pub async fn seed(db: &impl GenericClient, app: &App) -> Result<Done, String> {
     recompute(db, app, None, today).await.map_err(failed)?;
     Ok(done)
 }
+
+/// Сколько обращений администратора получают демо-действия: ждут ответа, просрочены, ответ получен.
+const INBOX_WAITING: usize = 6;
+const INBOX_OVERDUE: usize = 4;
+const INBOX_ANSWERED: usize = 5;
+
+async fn admin_put(db: &impl GenericClient, app: &App, a: &Appeal, kind: EventType, payload: Value, day: NaiveDate) -> ApiResult<()> {
+    let mut payload = payload;
+    payload["demo"] = json!(true);
+    payload["by"] = json!("demo.manager");
+    record_event(db, app, (a.id, a.house_id), kind, &payload, None, day).await
+}
+
+/// Для показа «Входящих»: несколько обращений администратора уже в работе — ждут ответа, просрочены, ответ получен.
+/// Берётся каждое седьмое обращение этапа «у администратора» по номеру, чтобы колонки не были из одного округа.
+/// Остальные остаются новыми. Пишется без автора, как действия администратора, с пометкой `"demo": true`.
+pub async fn seed_inbox(db: &impl GenericClient, app: &App) -> Result<usize, String> {
+    let failed = |e: crate::error::ApiError| e.detail;
+    let today = db::today_of(db).await.map_err(failed)?;
+    let rows = db::rows(
+        db,
+        "select a.id, a.house_id from appeals a join appeal_state s on s.appeal_id = a.id
+          where a.is_open and a.stage = 'admin' order by a.id",
+        &[],
+    )
+    .await
+    .map_err(failed)?;
+    let appeals: Vec<Appeal> = rows
+        .iter()
+        .step_by(7)
+        .take(INBOX_WAITING + INBOX_OVERDUE + INBOX_ANSWERED)
+        .map(|r| Ok(Appeal { id: r.try_get("id")?, house_id: r.try_get("house_id")? }))
+        .collect::<Result<_, tokio_postgres::Error>>()
+        .map_err(|e| e.to_string())?;
+    let mut written = 0;
+    for (i, a) in appeals.iter().enumerate() {
+        let body = json!({ "body": "Запрос направлен (демо)", "to_email": "", "to_name": "" });
+        let (sent, answered) = if i < INBOX_WAITING {
+            (plus_days(today, -1), None)
+        } else if i < INBOX_WAITING + INBOX_OVERDUE {
+            (plus_days(today, -8), None)
+        } else {
+            (plus_days(today, -4), Some(plus_days(today, -1)))
+        };
+        admin_put(db, app, a, EventType::UkRequestSent, body.clone(), sent).await.map_err(failed)?;
+        admin_put(db, app, a, EventType::OmsuRequestSent, body, sent).await.map_err(failed)?;
+        written += 2;
+        if let Some(day) = answered {
+            // фото, акт, фото, и два ответа без доказательств: из них «устранено» закрыть нельзя
+            let (from, evidence) = [("uk", "photo"), ("omsu", "act"), ("uk", "photo"), ("uk", "none"), ("omsu", "none")][i - INBOX_WAITING - INBOX_OVERDUE];
+            admin_put(db, app, a, EventType::AnswerReceived, json!({ "from": from, "evidence": evidence, "note": "" }), day).await.map_err(failed)?;
+            written += 1;
+        }
+    }
+    let ids: Vec<i64> = appeals.iter().map(|a| a.id).collect();
+    recompute(db, app, Some(&ids), today).await.map_err(failed)?;
+    Ok(written)
+}

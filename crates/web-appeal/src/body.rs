@@ -134,7 +134,7 @@ fn event_note(e: &AppealEvent, meta: Option<&Meta>, app: App) -> String {
     let flag = |key: &str| e.payload.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
     let mut parts: Vec<String> = Vec::new();
     match e.r#type {
-        EventType::UkRequestSent | EventType::UkLetterSent => {
+        EventType::UkRequestSent | EventType::UkLetterSent | EventType::OmsuRequestSent => {
             let to: Vec<String> = [company_title(&text("to_name")), text("to_email")].into_iter().filter(|s| !s.is_empty()).collect();
             if !to.is_empty() {
                 parts.push(format!("Кому: {}", to.join(", ")));
@@ -180,6 +180,20 @@ fn event_note(e: &AppealEvent, meta: Option<&Meta>, app: App) -> String {
             }
         }
         EventType::Reopened => {}
+        EventType::AnswerReceived => {
+            parts.push(if text("from") == "omsu" { "Ответ администрации" } else { "Ответ УК" }.to_string());
+            parts.push(match text("evidence").as_str() {
+                "photo" => "Доказательства: фото",
+                "act" => "Доказательства: акт",
+                _ => "Доказательств нет",
+            }.to_string());
+        }
+        EventType::HandedOver => {
+            if let Some(to) = e.payload.get("inspector").and_then(|v| v.as_i64()) {
+                parts.push(format!("Кому: {}", app.inspector_name(to as dto::InspectorId)));
+            }
+            parts.push(if text("reason") == "no_answer" { "Ответа в срок нет" } else { "Нарушение не устранено" }.to_string());
+        }
     }
     if !text("note").is_empty() {
         parts.push(text("note"));

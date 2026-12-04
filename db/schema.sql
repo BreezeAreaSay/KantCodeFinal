@@ -43,10 +43,14 @@ create table if not exists appeals (
     problem_about text,                          -- суть для письма от модели
     is_open boolean not null default false,
     assignee int references inspectors (id),
+    -- этап: «admin» — у администратора (запросы в УК и администрацию, ожидание ответов),
+    -- «inspector» — передано инспектору, только такие видны в его очереди и в «Моём дне»
+    stage text not null default 'admin' check (stage in ('admin', 'inspector')),
     closed_at date
 );
 create index if not exists appeals_house on appeals (house_id, received desc);
 create index if not exists appeals_open on appeals (assignee) where is_open;
+create index if not exists appeals_stage on appeals (stage) where is_open;
 create index if not exists appeals_applicant on appeals (house_id, applicant);
 -- по дню поступления: поиск дублей при загрузке файла и поступления по дням
 create index if not exists appeals_received on appeals (received);

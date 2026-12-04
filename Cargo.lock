@@ -1466,6 +1466,7 @@ name = "inspector-web"
 version = "0.2.0"
 dependencies = [
  "console_error_panic_hook",
+ "inspector-domain",
  "inspector-web-appeal",
  "inspector-web-home",
  "inspector-web-queue",
@@ -1473,8 +1474,11 @@ dependencies = [
  "inspector-web-team",
  "inspector-web-ui",
  "inspector-web-visits",
+ "js-sys",
  "leptos",
  "leptos_router",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

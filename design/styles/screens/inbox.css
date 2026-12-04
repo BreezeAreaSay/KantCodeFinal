@@ -1,0 +1,58 @@
+/* «Входящие» администратора: четыре колонки-этапа и панель выбранного обращения. */
+
+.inbox__filter { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.inbox__filter .select { min-width: 200px; }
+
+.inbox__layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.inbox__layout.has-panel { grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); }
+.inbox__board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.inbox__layout.has-panel .inbox__board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.inbox__col { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; min-width: 0; }
+.inbox__col--overdue { box-shadow: inset 0 3px 0 var(--critical); }
+.inbox__col--answered { box-shadow: inset 0 3px 0 var(--good); }
+.inbox__col--waiting { box-shadow: inset 0 3px 0 var(--warning); }
+.inbox__col--new { box-shadow: inset 0 3px 0 var(--accent); }
+.inbox__colhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.inbox__colhead h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.inbox__total { font-variant-numeric: tabular-nums; color: var(--text-2); font-size: 13px; }
+.inbox__hint { margin: 2px 0 10px; font-size: 12px; color: var(--text-3); }
+.inbox__cards { display: flex; flex-direction: column; gap: 8px; max-height: 70vh; overflow: auto; }
+.inbox__empty { margin: 8px 0; color: var(--text-3); font-size: 13px; }
+
+.inbox__card {
+  display: flex; flex-direction: column; gap: 4px; text-align: left; font: inherit; color: var(--text); cursor: pointer;
+  padding: 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2);
+}
+.inbox__card:hover { border-color: var(--border-strong); }
+.inbox__card[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.inbox__cardtop { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.inbox__cardtitle { font-size: 13.5px; font-weight: 600; }
+.inbox__cardaddr { font-size: 12.5px; color: var(--text-2); }
+.inbox__cardmeta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: var(--text-3); }
+.inbox__cardstatus { font-size: 12.5px; color: var(--text-2); }
+
+.inbox__panel { padding: 14px 16px 18px; position: sticky; top: calc(var(--topbar) + 12px); max-height: calc(100vh - var(--topbar) - 24px); overflow: auto; }
+.inbox__panelhead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.inbox__panelhead h2 { margin: 0; font-size: 16px; }
+.inbox__summary { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; font-size: 13px; }
+.inbox__text { margin: 4px 0; color: var(--text-2); }
+.inbox__step { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+.inbox__step h3 { margin: 0; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.inbox__n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 12px; }
+.inbox__rcpt { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
+.inbox__rcpthead { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; font-size: 13px; }
+.inbox__sub { display: flex; flex-direction: column; gap: 10px; }
+.inbox .btn[aria-pressed="true"] { background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--accent); }
+.inbox .textarea--letter { width: 100%; min-height: 160px; }
+
+@media (max-width: 1100px) {
+  .inbox__board, .inbox__layout.has-panel .inbox__board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .inbox__layout.has-panel { grid-template-columns: minmax(0, 1fr); }
+  .inbox__panel { position: static; max-height: none; }
+}
+@media (max-width: 700px) {
+  .inbox__board, .inbox__layout.has-panel .inbox__board { grid-template-columns: minmax(0, 1fr); }
+  .inbox__cards { max-height: none; }
+  .inbox__filter .select { min-width: 0; width: 100%; }
+}

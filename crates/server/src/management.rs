@@ -35,7 +35,7 @@ pub async fn stats(State(app): State<AppState>) -> ApiResult<Json<DepartmentStat
            left join companies c on c.inn=h.uk_inn group by c.inn,c.name
          union all
          select 'inspector', coalesce(i.name, 'Без исполнителя'), null::text, count(a.id),
-                count(a.id) filter(where a.is_open)
+                count(a.id) filter(where a.is_open and a.stage = 'inspector')
            from inspectors i full join appeals a on a.assignee=i.id group by i.id,i.name
          order by kind,total desc,name",
         &[],
@@ -86,7 +86,7 @@ pub async fn districts(State(app): State<AppState>) -> ApiResult<Json<DistrictsR
     let rows = tx.query(
         "select coalesce(h.municipality, '') as house_code, coalesce(h.territory, '') as territory,
                 coalesce(a.municipality, '') as code, coalesce(a.address, h.address, '') as address,
-                case when a.is_open then a.assignee end as assignee,
+                case when a.is_open and a.stage = 'inspector' then a.assignee end as assignee,
                 count(*) as total,
                 count(*) filter (where a.received > $1::date - 365 and a.received <= $1::date) as year,
                 count(*) filter (where a.is_open) as open,
@@ -146,7 +146,8 @@ pub async fn appeals(State(app): State<AppState>, Query(query): Query<AppealQuer
     let db = app.pool.get().await?;
     let offset = i64::from(query.page.unwrap_or(0)) * SIZE;
     let rows = db.query(
-        "select a.id,a.received,a.address,a.problem_code,a.subsubject,a.is_open,i.name
+        "select a.id,a.received,a.address,a.problem_code,a.subsubject,a.is_open,
+                case when a.is_open and a.stage = 'admin' then 'У администратора' else i.name end as name
          from appeals a left join inspectors i on i.id=a.assignee
          where ($1::bool is null or a.is_open=$1)
          order by a.received desc,a.id desc limit $2 offset $3",
@@ -200,7 +201,7 @@ pub async fn map(State(app): State<AppState>) -> ApiResult<Json<DepartmentMap>> 
     let db = app.pool.get().await?;
     let rows = db::rows(
         &db,
-        "select a.id, a.assignee, a.address, a.problem_code, a.subsubject, s.severity, s.days_left, h.lat, h.lon
+        "select a.id, case when a.stage = 'inspector' then a.assignee end as assignee, a.address, a.problem_code, a.subsubject, s.severity, s.days_left, h.lat, h.lon
            from appeals a join appeal_state s on s.appeal_id = a.id left join houses h on h.id = a.house_id
           where a.is_open order by a.id",
         &[],
@@ -235,12 +236,12 @@ pub async fn inspector(State(app): State<AppState>, Path(id): Path<String>) -> A
     let id = crate::params::inspector_id(path_int(&id, "Номер специалиста")?);
     let db = app.pool.get().await?;
     let today = db::today_of(&db).await?;
-    let appeals_total: i64 = db::one(&db, "select count(*) as n from appeals where is_open and assignee = $1", &[&id]).await?.try_get("n")?;
+    let appeals_total: i64 = db::one(&db, "select count(*) as n from appeals where is_open and stage = 'inspector' and assignee = $1", &[&id]).await?.try_get("n")?;
     let appeals = db::rows(
         &db,
         "select a.id, a.address, a.problem_code, a.subsubject, s.severity, s.days_left
            from appeals a join appeal_state s on s.appeal_id = a.id
-          where a.is_open and a.assignee = $1 order by s.score desc, a.id limit $2",
+          where a.is_open and a.stage = 'inspector' and a.assignee = $1 order by s.score desc, a.id limit $2",
         &[&id, &FIRST_APPEALS],
     ).await?
     .iter()
@@ -276,7 +277,7 @@ pub async fn inspector(State(app): State<AppState>, Path(id): Path<String>) -> A
         &db,
         "select a.id, s.knm_date, a.address, a.problem_code, a.subsubject
            from appeal_state s join appeals a on a.id = s.appeal_id
-          where a.is_open and a.assignee = $1 and s.knm_date >= $2 order by s.knm_date, a.id",
+          where a.is_open and a.stage = 'inspector' and a.assignee = $1 and s.knm_date >= $2 order by s.knm_date, a.id",
         &[&id, &today],
     ).await?
     .iter()

@@ -26,7 +26,7 @@ pub async fn open_by_inspector(db: &impl GenericClient) -> ApiResult<Vec<(Inspec
     db::rows(
         db,
         "select i.id, count(a.id) as open from inspectors i
-           left join appeals a on a.assignee = i.id and a.is_open group by i.id order by i.id",
+           left join appeals a on a.assignee = i.id and a.is_open and a.stage = 'inspector' group by i.id order by i.id",
         &[],
     )
     .await?
@@ -51,7 +51,7 @@ pub async fn load(State(app): State<AppState>) -> ApiResult<Json<LoadResponse>> 
                 count(a.id) filter (where s.days_left <= 5) as reply_soon,
                 count(a.id) filter (where s.knm_date is not null) as knm,
                 count(a.id) filter (where s.knm_date between $1 and $1::date + 7) as knm_7d
-           from inspectors i left join appeals a on a.assignee = i.id and a.is_open
+           from inspectors i left join appeals a on a.assignee = i.id and a.is_open and a.stage = 'inspector'
            left join appeal_state s on s.appeal_id = a.id group by i.id, i.name order by i.id",
         &[&today],
     )
@@ -93,7 +93,7 @@ pub async fn load(State(app): State<AppState>) -> ApiResult<Json<LoadResponse>> 
     for r in db::rows(
         &db,
         "select a.assignee, count(*) n from appeal_state s join appeals a on a.id = s.appeal_id
-           where a.is_open and s.knm_date between $1 and $2::date + 7 group by 1",
+           where a.is_open and a.stage = 'inspector' and s.knm_date between $1 and $2::date + 7 group by 1",
         &[&today, &today],
     )
     .await?
@@ -150,7 +150,7 @@ pub async fn load_suggest(State(app): State<AppState>) -> ApiResult<Json<LoadSug
         &db,
         &format!("select a.id, a.assignee, a.address, a.problem_code, a.subsubject, s.severity, s.days_left, {LOCATE_COLUMNS}
            from appeal_state s join appeals a on a.id = s.appeal_id left join houses h on h.id = a.house_id
-           where a.is_open and s.knm_date is null and s.uk_status = 'нет запроса' and s.citizen_status = 'нет ответа'
+           where a.is_open and a.stage = 'inspector' and s.knm_date is null and s.uk_status = 'нет запроса' and s.citizen_status = 'нет ответа'
            order by s.severity, s.days_left desc, a.id"),
         &[],
     )
