@@ -288,7 +288,7 @@ pub fn VisitsPage() -> impl IntoView {
     let stay = || NavigateOptions { replace: true, scroll: false, ..Default::default() };
     let (day, set_day) = query_signal_with_options::<NaiveDate>("day", stay());
     let (scope, set_scope) = query_signal_with_options::<String>("scope", stay());
-    let all = Memo::new(move |_| scope.get().as_deref() == Some("all"));
+    let all = Memo::new(move |_| app.inspector.get() == 0 || scope.get().as_deref() == Some("all"));
     let start = RwSignal::new(load_start());
     let round_trip = RwSignal::new(load_round_trip());
     let visits = use_query(

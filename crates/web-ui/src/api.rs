@@ -50,6 +50,9 @@ async fn handle<T: DeserializeOwned>(res: Result<Response, gloo_net::Error>) -> 
     let res = res?;
     if !res.ok() {
         let status = res.status();
+        if status == 401 && !res.url().contains("/api/auth/") {
+            let _ = leptos::prelude::window().location().replace("/login");
+        }
         let body = res.text().await.unwrap_or_default();
         return Err(ApiError { status, message: detail(status, &body) });
     }

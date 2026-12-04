@@ -2,7 +2,7 @@
 use crate::api;
 use crate::query::{DataVersion, Query, Toasts, use_query};
 use chrono::NaiveDate;
-use inspector_dto::{InspectorId, Meta, Severity};
+use inspector_dto::{Account, InspectorId, Meta, Role, Severity};
 use leptos::prelude::*;
 use std::collections::HashMap;
 
@@ -41,6 +41,7 @@ impl Crumb {
 /// Состояние, общее для всех экранов. Берётся через [`use_app`].
 #[derive(Clone, Copy)]
 pub struct App {
+    pub account: StoredValue<Option<Account>>,
     /// Справочники и «сегодня» прототипа (`GET /api/meta`).
     pub meta: Query<Meta>,
     /// Специалист, от имени которого работаем. Запоминается в браузере.
@@ -78,11 +79,20 @@ fn store(key: &str, value: &str) {
 
 /// Создаёт общее состояние. Вызывается один раз, в корне приложения, до [`crate::shell::Shell`].
 pub fn provide_app() -> App {
+    provide_workspace(None)
+}
+
+pub fn provide_workspace(account: Option<Account>) -> App {
     provide_context(DataVersion(RwSignal::new(0)));
     provide_context(Toasts(RwSignal::new(Vec::new())));
-    let inspector = RwSignal::new(stored("inspector").and_then(|v| v.parse().ok()).unwrap_or(1));
+    let inspector = RwSignal::new(match &account {
+        Some(account) => account.inspector_id.unwrap_or(0),
+        None => stored("inspector").and_then(|v| v.parse().ok()).unwrap_or(1),
+    });
     let theme = RwSignal::new(if stored("theme").as_deref() == Some("light") { Theme::Light } else { Theme::Dark });
-    Effect::new(move |_| store("inspector", &inspector.get().to_string()));
+    if account.is_none() {
+        Effect::new(move |_| store("inspector", &inspector.get().to_string()));
+    }
     Effect::new(move |_| {
         let t = theme.get();
         store("theme", t.as_str());
@@ -91,6 +101,7 @@ pub fn provide_app() -> App {
         }
     });
     let app = App {
+        account: StoredValue::new(account),
         meta: use_query(|| (), |_| async { api::get::<Meta>("/api/meta").await }),
         inspector,
         theme,
@@ -116,6 +127,14 @@ pub fn set_crumbs(crumbs: impl Fn() -> Vec<Crumb> + 'static) {
 }
 
 impl App {
+    pub fn role(self) -> Option<Role> {
+        self.account.with_value(|account| account.as_ref().map(|account| account.role))
+    }
+
+    pub fn can_edit_appeals(self) -> bool {
+        matches!(self.role(), None | Some(Role::Inspector))
+    }
+
     /// «Сегодня» прототипа: приходит с сервера, часы компьютера не используются.
     pub fn today(&self) -> Option<NaiveDate> {
         self.meta.data.with(|m| m.as_ref().map(|m| m.today))
@@ -148,6 +167,7 @@ pub mod routes {
     pub const HOUSES: &str = "/houses";
     pub const COMPANIES: &str = "/companies";
     pub const LOAD: &str = "/load";
+    pub const DEPARTMENT_APPEALS: &str = "/department/appeals";
 
     pub fn here() -> Memo<String> {
         let location = use_location();
@@ -185,6 +205,7 @@ pub mod routes {
             HOUSES => "К списку домов".into(),
             COMPANIES => "К списку УК".into(),
             LOAD => "К нагрузке отдела".into(),
+            DEPARTMENT_APPEALS => "К журналу обращений".into(),
             _ => {
                 let (section, id) = path.strip_prefix('/')?.split_once('/')?;
                 let id = id.parse::<i64>().ok()?;

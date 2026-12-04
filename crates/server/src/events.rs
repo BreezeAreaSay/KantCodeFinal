@@ -126,6 +126,7 @@ fn parse_body(body: &Body) -> ApiResult<NewEventBody> {
 /// `POST /api/appeals/{id}/events`: действие инспектора. Ответ — обновлённая карточка обращения.
 pub async fn add_event(
     State(app): State<AppState>,
+    axum::Extension(account): axum::Extension<inspector_dto::Account>,
     Path(appeal_id): Path<String>,
     body: Body,
 ) -> ApiResult<Json<AppealDetail>> {
@@ -149,7 +150,7 @@ pub async fn add_event(
         (appeal_id, a.try_get("house_id")?),
         body.r#type,
         &body.payload,
-        body.author,
+        account.inspector_id,
         today,
     )
     .await?;
