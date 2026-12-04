@@ -1,12 +1,12 @@
 //! Мой день: стартовый экран инспектора. Слева — план на сегодня (дела по порядку, у следующего — причина и кнопка),
 //! справа — карта его обращений с горячими домами и три итога: неделя, «одним письмом», «заметить раньше».
 //! Всё приходит одним запросом `GET /api/overview`.
-mod map;
+pub mod map;
 
 use chrono::{Datelike, NaiveDate};
 use dto::{Batch, BatchDraftBody, EventType, HotHouse, InspectorId, LetterDraft, NewEventBody, Overview, OverviewQuery, PlanItem, Since, WeekDay, WeekResult};
 use inspector_web_ui::prelude::*;
-use map::{Dot, Filter, HomeMap, Ring, Scene};
+use map::{Dot, Filter, HomeMap, Ring, Scene, legend_button};
 
 /// Ответ сервера вместе с номером специалиста, для которого он пришёл: после смены специалиста
 /// на экране ещё прежние данные, и их надо приглушить, пока не придут новые.
@@ -119,7 +119,7 @@ fn plan_row(item: PlanItem, n: usize, next: bool, hl: RwSignal<Option<usize>>, t
                 <span class="todo__about">{item.about}</span>
             </span>
             {match (chip, item.code.as_str()) {
-                (Some((class, text)), _) => view! { <span class=class title=item.days_left.and_then(|d| today.checked_add_signed(chrono::Duration::days(i64::from(d)))).map(format::reply_due_hint)>{text}</span> }.into_any(),
+                (Some((class, text)), _) => view! { <span class=class title=item.days_left.and_then(|d| today.checked_add_signed(chrono::Duration::days(i64::from(d)))).map(|date| format::reply_due_hint(date, i64::from(item.days_left.unwrap_or_default())))>{text}</span> }.into_any(),
                 (None, "visits") => view! { <Icon name="route" class="icon--s todo__icon"/> }.into_any(),
                 _ => view! { <span></span> }.into_any(),
             }}
@@ -424,7 +424,6 @@ fn scene_of(o: &Overview) -> Scene {
             let plan = at.map(|i| &o.plan[i]);
             let days = i64::from(p.days_left);
             Dot {
-                id: p.appeal_id,
                 lat: p.lat,
                 lon: p.lon,
                 severity: p.severity,
@@ -432,12 +431,12 @@ fn scene_of(o: &Overview) -> Scene {
                 done: plan.is_some_and(|i| i.done),
                 title: if p.label.is_empty() { format!("Обращение № {}", p.appeal_id) } else { p.label.clone() },
                 address: p.address.as_deref().map(format::address_short).unwrap_or_else(|| "адрес не указан".into()),
-                due: format::reply_phrase(days),
-                due_hint: o.today.checked_add_signed(chrono::Duration::days(days)).map(format::reply_due_hint).unwrap_or_default(),
+                due: format!("{}\u{1f}{}", format::reply_phrase(days), o.today.checked_add_signed(chrono::Duration::days(days)).map(|d| format::reply_due_hint(d, days)).unwrap_or_default()),
                 due_class: due_chip_class(days).to_string(),
                 href: routes::with_back(&routes::appeal(p.appeal_id), &format!("/?map_point={}", p.appeal_id)),
                 step: plan.map(|i| i.title.clone()).unwrap_or_default(),
                 action: plan.filter(|i| !i.done).map(|i| action(&i.code).1.to_string()).unwrap_or_default(),
+                who: String::new(),
             }
         })
         .collect();
@@ -466,22 +465,7 @@ fn scene_of(o: &Overview) -> Scene {
             }
         })
         .collect();
-    Scene { points, signals }
-}
-
-/// Кнопка легенды: нажатие прячет или показывает этот вид меток.
-fn legend_button(filter: RwSignal<Filter>, class: &'static str, label: &'static str, pick: fn(&mut Filter) -> &mut bool) -> impl IntoView {
-    let on = move || {
-        let mut f = filter.get();
-        *pick(&mut f)
-    };
-    view! {
-        <button class="mapcard__chip" class:is-off=move || !on() aria-pressed=move || on().to_string()
-            title="Показать или скрыть на карте"
-            on:click=move |_| filter.update(|f| { let v = pick(f); *v = !*v; })>
-            <i class=class></i>{label}
-        </button>
-    }
+    Scene { points, signals, group_note: None }
 }
 
 #[component]
@@ -611,10 +595,10 @@ mod tests {
 
     #[test]
     fn chips() {
-        assert_eq!(chip_for(&item(1, Some(-2))).map(|c| c.1), Some("ответ · просрочено на 2 дн.".to_string()));
+        assert_eq!(chip_for(&item(1, Some(-2))).map(|c| c.1), Some("ответ · −2 дн.".to_string()));
         assert_eq!(chip_for(&item(1, Some(1))).map(|c| c.1), Some("ответ · завтра".to_string()));
         assert_eq!(chip_for(&item(3, Some(12))), None);
-        assert_eq!(chip_for(&item(1, Some(4))).map(|c| c.1), Some("ответ · через 4 дн.".to_string()));
+        assert_eq!(chip_for(&item(1, Some(4))).map(|c| c.1), Some("ответ · 4 дн.".to_string()));
         assert_eq!(chip_for(&item(1, Some(20))), None);
         let mut done = item(3, Some(0));
         done.done = true;

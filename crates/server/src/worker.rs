@@ -171,6 +171,7 @@ pub async fn run(app: &App, dry_run: bool, once: bool) -> Result<(), String> {
         .await
         .map_err(|e| format!("нет соединения с базой: {e}"))?;
     let failed = |e: ApiError| e.detail;
+    db::migrate(&client).await.map_err(failed)?;
     loop {
         // задание забирается отдельной командой: второй обработчик его уже не возьмёт
         let job = db::opt(

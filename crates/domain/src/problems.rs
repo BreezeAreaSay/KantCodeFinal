@@ -9,6 +9,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use chrono::{Datelike, Days, NaiveDate};
 use regex::{Regex, RegexSet};
 use serde::{Deserialize, Serialize};
 
@@ -81,6 +82,12 @@ pub struct Weights {
     pub reply_3_days: i32,
     pub reply_7_days: i32,
     pub reply_14_days: i32,
+    /// Срок проверки вышел, а контрольное мероприятие не назначено.
+    pub inspect_overdue: i32,
+    /// До срока проверки не больше трёх дней.
+    pub inspect_3_days: i32,
+    /// До срока проверки от четырёх до семи дней.
+    pub inspect_7_days: i32,
     pub other_applicant: i32,
     pub other_applicants_max: i32,
     pub prescription_same: i32,
@@ -103,6 +110,11 @@ pub struct Config {
     pub weights: Weights,
     /// Срок ответа заявителю, дней.
     pub reply_days: i32,
+    /// Срок проверки: через сколько дней от поступления нужно организовать контрольное мероприятие.
+    /// Тяжесть -> дни. В JSON ключи — строки «0»…«3».
+    pub inspect_days: BTreeMap<i32, i32>,
+    /// Срок проверки не позже срока ответа заявителю минус столько дней.
+    pub inspect_before_reply_days: i32,
     /// Срок ответа управляющей компании, рабочих дней.
     pub uk_answer_days: i32,
     /// Категории обращений в порядке показа; он же порядок проверки тем.
@@ -147,6 +159,16 @@ pub struct Problem {
     /// Кусок текста, на котором сработал шаблон.
     pub matched_fragment: String,
     pub request: Request,
+}
+
+impl Problem {
+    /// Тяжесть на день `date`: в сезон опасной проблемы она может быть выше обычной.
+    pub fn severity_on(&self, date: NaiveDate) -> i32 {
+        match self.severity_in_season {
+            Some(seasonal) if in_season(self.season, date.month()) => self.severity.max(seasonal),
+            _ => self.severity,
+        }
+    }
 }
 
 /// Почему конфиг не загрузился.
@@ -276,6 +298,28 @@ impl ProblemTypes {
                 }
             }
         }
+        // срок проверки есть у каждой тяжести, и он не уходит за срок ответа заявителю
+        for severity in cfg.severity_labels.keys() {
+            match cfg.inspect_days.get(severity) {
+                None => {
+                    return invalid(format!(
+                        "для тяжести {severity} нет срока проверки в inspect_days"
+                    ));
+                }
+                Some(&days) if days < 0 => {
+                    return invalid(format!(
+                        "срок проверки для тяжести {severity} отрицательный: {days}"
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+        if cfg.inspect_before_reply_days < 0 || cfg.inspect_before_reply_days > cfg.reply_days {
+            return invalid(format!(
+                "inspect_before_reply_days = {} не помещается в срок ответа {} дн.",
+                cfg.inspect_before_reply_days, cfg.reply_days
+            ));
+        }
         let mut sources = Vec::with_capacity(cfg.types.len());
         let mut rx = Vec::with_capacity(cfg.types.len());
         let mut boundary = false;
@@ -404,6 +448,26 @@ impl ProblemTypes {
         &self.cfg.severity_labels
     }
 
+    /// Срок ответа заявителю: `reply_days` дней от поступления.
+    pub fn reply_due(&self, received: NaiveDate) -> NaiveDate {
+        plus_days(received, i64::from(self.cfg.reply_days))
+    }
+
+    /// Срок инспектора: дата, к которой нужно организовать контрольное мероприятие. Считается от поступления
+    /// по тяжести обращения в день поступления (раздел `inspect_days` конфига) и не бывает позже срока ответа
+    /// заявителю минус `inspect_before_reply_days`. Тяжесть берётся на день поступления, а не на сегодня:
+    /// иначе срок сдвигался бы сам, когда у проблемы начинается сезон.
+    pub fn inspect_due(&self, problem: &Problem, received: NaiveDate) -> NaiveDate {
+        let severity = problem.severity_on(received);
+        let latest = i64::from(self.cfg.reply_days) - i64::from(self.cfg.inspect_before_reply_days);
+        let days = self
+            .cfg
+            .inspect_days
+            .get(&severity)
+            .map_or(latest, |&d| i64::from(d).min(latest));
+        plus_days(received, days)
+    }
+
     /// Подпись тяжести; пусто, если такой тяжести в конфиге нет.
     pub fn severity_label(&self, severity: i32) -> &str {
         self.cfg
@@ -484,6 +548,14 @@ impl FromStr for ProblemTypes {
     fn from_str(json: &str) -> Result<Self, ConfigError> {
         ProblemTypes::from_str(json)
     }
+}
+
+/// Дата через `days` дней; за пределами календаря — сама дата.
+fn plus_days(date: NaiveDate, days: i64) -> NaiveDate {
+    u64::try_from(days)
+        .ok()
+        .and_then(|n| date.checked_add_days(Days::new(n)))
+        .unwrap_or(date)
 }
 
 /// season = [месяц начала, месяц конца], может переходить через Новый год.

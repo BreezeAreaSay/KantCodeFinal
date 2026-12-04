@@ -88,7 +88,7 @@ fn answer(name: &str, input: &Value) -> Value {
                     (id, ids.iter().map(|a| a.as_i64().expect("id")).collect())
                 })
                 .collect();
-            let res = plan(&open_now, &movable);
+            let res = plan(&open_now, &movable, |_| &[]);
             let moves: Vec<Value> = res
                 .moves
                 .iter()

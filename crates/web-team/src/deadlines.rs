@@ -69,7 +69,8 @@ impl Filter {
             Filter::All => true,
             Filter::Reply => kind == DeadlineKind::CitizenReply,
             Filter::Uk => kind == DeadlineKind::UkAnswer,
-            Filter::Knm => kind == DeadlineKind::Knm,
+            // проверки по обращениям: срок организовать проверку и назначенное мероприятие
+            Filter::Knm => matches!(kind, DeadlineKind::OrganizeInspection | DeadlineKind::Knm),
             Filter::Prescription => matches!(
                 kind,
                 DeadlineKind::PrescriptionDeadline | DeadlineKind::PrescriptionCheck
@@ -91,13 +92,19 @@ fn day_title(d: NaiveDate) -> String {
     format!("{}, {}", format::date_words(d), format::weekday(d))
 }
 
-/// Плашка срока: «просрочено 2 дня», «сегодня», «завтра», «через 3 дня».
-fn due_phrase(days: i64) -> String {
-    if days > 1 {
-        format!("через {}", format::count(days, format::DAYS))
-    } else {
-        format::days_left_short(days)
+/// Краткое имя срока и полная подпись для подсказки.
+fn due_label(kind: DeadlineKind) -> &'static str {
+    match kind {
+        DeadlineKind::CitizenReply => "ответ",
+        DeadlineKind::OrganizeInspection => "проверка",
+        DeadlineKind::UkAnswer => "ответ УК",
+        DeadlineKind::Knm => "КНМ",
+        DeadlineKind::PrescriptionDeadline => "предписание",
+        DeadlineKind::PrescriptionCheck => "проверка предписания",
     }
+}
+fn due_hint(item: &DeadlineItem) -> String {
+    format!("{} до {} ({})", item.kind.label(), format::date_words(item.date), format::days_left_short(i64::from(item.days)))
 }
 
 /// Значок, подпись и формы слова для свёрнутой группы: «6 проверок предписаний».
@@ -109,6 +116,15 @@ fn kind_view(kind: DeadlineKind) -> (&'static str, &'static str, [&'static str; 
             ["ответ заявителю", "ответа заявителям", "ответов заявителям"],
         ),
         DeadlineKind::UkAnswer => ("mail", "ответ УК", ["ответ УК", "ответа УК", "ответов УК"]),
+        DeadlineKind::OrganizeInspection => (
+            "calendar",
+            "организовать проверку",
+            [
+                "срок организации проверки",
+                "срока организации проверки",
+                "сроков организации проверки",
+            ],
+        ),
         DeadlineKind::Knm => (
             "flag",
             "проверка",
@@ -209,7 +225,7 @@ fn deadline_row(app: App, item: DeadlineItem, with_owner: bool, short: bool, bac
             Some(name) => view! { <span class="drow__who" title="Специалист">{name}</span> }.into_any(),
             None => view! { <span></span> }.into_any(),
         }}
-        <span class=due_chip_class(days)>{due_phrase(days)}</span>
+        <span class=due_chip_class(days) title=due_hint(&item)>{format::due_phrase(due_label(item.kind), days)}</span>
         {if linked { view! { <Icon name="chevron-right" class="icon--s drow__chev"/> }.into_any() } else { view! { <span></span> }.into_any() }}
     };
     match href {
@@ -337,7 +353,9 @@ fn day_block(
             let named: Vec<String> = xs.iter().filter_map(|i| i.address.as_deref().filter(|a| !a.is_empty()).map(street_short)).collect();
             let names = if named.is_empty() { "без адреса".to_string() } else { named.iter().take(3).cloned().collect::<Vec<_>>().join(", ") };
             let rest = xs.len() - named.len().min(3);
-            let worst = xs.iter().map(|i| i64::from(i.days)).min().unwrap_or(0);
+            let worst_item = xs.iter().min_by_key(|i| i.days).expect("непустая группа");
+            let worst = i64::from(worst_item.days);
+            let hint = due_hint(worst_item);
             let head = format::count(xs.len() as i64, forms);
             let id_open = id.clone();
             let is_open = Memo::new(move |_| open.with(|o| o.contains(&id_open)));
@@ -359,7 +377,7 @@ fn day_block(
                             {(rest > 0).then(|| view! { <span class="group__more">{format!(" и ещё {}", format::number(rest as i64))}</span> })}
                         </span>
                         <span></span>
-                        <span class=due_chip_class(worst)>{due_phrase(worst)}</span>
+                        <span class=due_chip_class(worst) title=hint>{format::due_phrase(due_label(kind), worst)}</span>
                         <Icon name="chevron-right" class="icon--s drow__chev"/>
                     </button>
                     <Show when=move || is_open.get()>
