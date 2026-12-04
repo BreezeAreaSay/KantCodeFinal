@@ -61,7 +61,9 @@ fn fill_missing(folder: &str, sample: &mut Value) -> usize {
                 + fill(sample, "round_trip", json!(true))
                 + each(sample.get_mut("points"), |p| fill(p, "priority", json!(3)))
         }
-        "load" => each(sample.get_mut("inspectors"), |row| fill(row, "knm", json!(0))),
+        "load" => each(sample.get_mut("inspectors"), |row| {
+            fill(row, "knm", json!(0)) + fill(row, "districts", json!([])) + fill(row, "prescriptions", json!(0)) + fill(row, "knm_7d", json!(0))
+        }),
         _ => 0,
     }
 }

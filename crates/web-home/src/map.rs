@@ -20,6 +20,8 @@ pub struct Dot {
     pub href: String,
     pub step: String,
     pub action: String,
+    /// Кто ведёт обращение: показывается в карточке, если не пусто (на карте администратора).
+    pub who: String,
 }
 
 /// Горячий дом: кольцо; `show` — подписать на карте (только у первого, чтобы не загромождать).
@@ -53,6 +55,8 @@ impl Default for Filter {
 pub struct Scene {
     pub points: Vec<Dot>,
     pub signals: Vec<Ring>,
+    /// Что дописать к «N обращений по этому дому» в карточке; `None` — про общий запрос в УК (для инспектора).
+    pub group_note: Option<String>,
 }
 
 /// Центр Калининграда и «город» в градусах — как в `homemap.js`: точки дальше карта не показывает.
@@ -62,6 +66,21 @@ const CITY: f64 = 0.12;
 /// Сколько точек за пределами города.
 pub fn outside(scene: &Scene) -> usize {
     scene.points.iter().filter(|p| (p.lat - CENTER.0).abs() >= CITY || (p.lon - CENTER.1).abs() >= CITY * 1.8).count()
+}
+
+/// Кнопка легенды: нажатие прячет или показывает этот вид меток.
+pub fn legend_button(filter: RwSignal<Filter>, class: &'static str, label: &'static str, pick: fn(&mut Filter) -> &mut bool) -> impl IntoView {
+    let on = move || {
+        let mut f = filter.get();
+        *pick(&mut f)
+    };
+    view! {
+        <button class="mapcard__chip" class:is-off=move || !on() aria-pressed=move || on().to_string()
+            title="Показать или скрыть на карте"
+            on:click=move |_| filter.update(|f| { let v = pick(f); *v = !*v; })>
+            <i class=class></i>{label}
+        </button>
+    }
 }
 
 #[wasm_bindgen]
@@ -98,7 +117,15 @@ fn to_js<T: Serialize>(value: &T) -> JsValue {
 
 /// Карта создаётся один раз, при новых данных перерисовывается, `hl` подсвечивает дело из плана.
 #[component]
-pub fn HomeMap(scene: Memo<Scene>, hl: RwSignal<Option<usize>>, filter: RwSignal<Filter>, all: RwSignal<bool>) -> impl IntoView {
+pub fn HomeMap(
+    scene: Memo<Scene>,
+    hl: RwSignal<Option<usize>>,
+    filter: RwSignal<Filter>,
+    all: RwSignal<bool>,
+    /// Подпись области карты для чтения с экрана.
+    #[prop(default = "Мои обращения на карте")]
+    label: &'static str,
+) -> impl IntoView {
     let block = NodeRef::<html::Div>::new();
     let live = StoredValue::new_local(None::<Live>);
     let failed = RwSignal::new(false);
@@ -155,7 +182,7 @@ pub fn HomeMap(scene: Memo<Scene>, hl: RwSignal<Option<usize>>, filter: RwSignal
 
     view! {
         // сама карта — внутри блока `.map`: так на неё действует оформление Leaflet из visits.css
-        <div class="map home__map" hidden=move || failed.get() role="region" aria-label="Мои обращения на карте">
+        <div class="map home__map" hidden=move || failed.get() role="region" aria-label=label>
             <div class="home__leaflet" node_ref=block></div>
         </div>
         <Show when=move || failed.get()>

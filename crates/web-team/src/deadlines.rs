@@ -112,7 +112,7 @@ fn kind_view(kind: DeadlineKind) -> (&'static str, &'static str, [&'static str; 
         DeadlineKind::OrganizeInspection => (
             "calendar",
             "организовать проверку",
-            ["организовать проверку", "организовать проверки", "организовать проверок"],
+            ["срок организации проверки", "срока организации проверки", "сроков организации проверки"],
         ),
         DeadlineKind::Knm => (
             "flag",

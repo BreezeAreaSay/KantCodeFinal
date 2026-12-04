@@ -3,7 +3,7 @@
 // без ключей. Управляет ею crates/web-home/src/map.rs.
 //
 //   const map = InspectorHomeMap.create(element, { onFail });
-//   map.draw({ points: [...], signals: [...] });   // поля — в map.rs, структуры Dot и Ring
+//   map.draw({ points: [...], signals: [...], group_note });   // поля — в map.rs, структуры Dot, Ring и Scene
 //   map.highlight(2);                              // номер дела из плана или null
 //   map.filter({ crit: true, ser: true, calm: true, sig: true });
 //   map.showAll(true);                             // показать и то, что за городом
@@ -67,7 +67,8 @@
   /** Карточка одного обращения во всплывающем окне. */
   function itemHtml(p) {
     var head = '<div class="mpop__title">' + (p.n != null ? '<span class="mpop__n">' + (p.done ? "✓" : p.n) + "</span>" : "") + esc(p.title) + "</div>";
-    var meta = '<div class="mpop__meta">' + esc(p.address) + (p.due ? ' · <span class="' + esc(p.due_class) + '">' + esc(p.due) + "</span>" : "") + "</div>";
+    var meta = '<div class="mpop__meta">' + esc(p.address) + (p.due ? ' · <span class="' + esc(p.due_class) + '">' + esc(p.due) + "</span>" : "") + "</div>" +
+      (p.who ? '<div class="mpop__meta">' + esc(p.who) + "</div>" : "");
     var act;
     if (p.n != null && !p.done && p.action) {
       act = '<div class="mpop__step">Дело ' + p.n + " из плана: " + esc(p.step) + '</div><a class="btn btn--primary btn--s" href="' + esc(p.href) + '">' + esc(p.action) + "</a>";
@@ -134,9 +135,10 @@
         }
         var m = L.marker([g.lat, g.lon], { keyboard: false, zIndexOffset: z, riseOnHover: true, icon: L.divIcon({ className: "", html: html, iconSize: [0, 0] }) }).addTo(layer);
         var body = g.items.map(itemHtml).join("");
-        var note = g.items.length > 1
-          ? '<div class="mpop__note">' + g.items.length + " обращения по этому дому — можно ответить одним запросом в УК</div>"
-          : "";
+        var n = g.items.length;
+        var word = n % 10 === 1 && n % 100 !== 11 ? "обращение" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "обращения" : "обращений";
+        var tail = scene.group_note == null ? " — можно ответить одним запросом в УК" : scene.group_note;
+        var note = n > 1 ? '<div class="mpop__note">' + n + " " + word + " по этому дому" + esc(tail) + "</div>" : "";
         m.bindPopup('<div class="mpop">' + note + body + "</div>", { className: "mpop-wrap", maxWidth: 320, minWidth: 240, maxHeight: 320, autoPanPaddingTopLeft: [16, 110], autoPanPaddingBottomRight: [16, 16] });
         m.on("mouseover", function () { rows(ns, true); });
         m.on("mouseout", function () { rows(ns, false); });
