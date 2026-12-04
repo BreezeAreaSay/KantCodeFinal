@@ -35,8 +35,10 @@ pub struct AppealDetail {
     pub answer: Option<String>,
     /// Открыто ли обращение.
     pub is_open: bool,
-    /// Кто ведёт.
+    /// Кто ведёт. На этапе администратора это предварительный инспектор округа.
     pub assignee: Option<InspectorId>,
+    /// Этап: у администратора или у инспектора.
+    pub stage: crate::inbox::AppealStage,
     /// Тип проблемы с нормативом.
     pub problem: AppealProblem,
     /// Приоритет и статусы; `null` у обращений, для которых состояние не считалось (старые закрытые).

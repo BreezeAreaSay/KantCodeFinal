@@ -280,7 +280,7 @@ fn Added(appeal: AppealDetail) -> impl IntoView {
                 <dt>{whose}</dt>
                 <dd class="num">{move || match (place.data.get(), place.error.get()) {
                     (Some(Place { at: Some(at), total }), _) => format!("{} из {}", format::number(at), format::number(total)),
-                    (Some(_), _) => "в очереди его нет".to_string(),
+                    (Some(_), _) => "ещё у администратора: в очередь попадёт после передачи".to_string(),
                     (None, Some(_)) => "посчитать не удалось".to_string(),
                     _ => "считаем…".to_string(),
                 }}</dd>

@@ -1,6 +1,7 @@
 //! Точка входа интерфейса: общее состояние, оболочка и адреса экранов.
 mod auth;
 mod district_shapes;
+mod inbox;
 mod management;
 
 use dto::{Account, Role, Session};
@@ -17,6 +18,7 @@ use leptos_router::NavigateOptions;
 use leptos_router::components::{Redirect, Route, Router, Routes};
 use leptos_router::hooks::{use_navigate, use_params_map, use_query_map};
 use leptos_router::path;
+use inbox::InboxPage;
 use management::{DepartmentJournal, ManagerHome};
 
 /// Временная заглушка экрана: пока экран не подключён, показывает его название.
@@ -99,6 +101,11 @@ fn Workspace(account: Account) -> impl IntoView {
                 }/>
                 <Route path=path!("/login") view=|| view! { <Redirect path=routes::HOME/> }/>
                 <Route path=path!("/appeals/:id?") view=AppealsPage/>
+                <Route path=path!("/inbox") view=move || if role == Role::Manager {
+                    view! { <InboxPage/> }.into_any()
+                } else {
+                    view! { <Stub title="Входящие доступны администратору отдела"/> }.into_any()
+                }/>
                 <Route path=path!("/deadlines") view=DeadlinesPage/>
                 <Route path=path!("/calendar") view=DeadlinesPage/>
                 <Route path=path!("/visits") view=VisitsPage/>

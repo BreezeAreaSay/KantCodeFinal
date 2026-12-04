@@ -136,6 +136,7 @@ fn Rail(open: RwSignal<bool>, on_close: Callback<()>) -> impl IntoView {
                     {match role {
                         Some(Role::Manager) => view! {
                             <RailItem href=routes::HOME icon="users" label="Кабинет администратора" exact=true/>
+                            <RailItem href=routes::INBOX icon="mail" label="Входящие"/>
                             <RailItem href=routes::DEADLINES icon="calendar-clock" label="Календарь"/>
                         }.into_any(),
                         _ => view! {

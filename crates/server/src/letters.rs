@@ -4,7 +4,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use inspector_domain::letters::{self, BatchItem, CitizenKind, Letter, LetterKind, Uk};
-use inspector_dto::{BatchDraftBody, CitizenAnswerDraft, CitizenAnswerKind, Draft, DraftKind, LetterDraft};
+use inspector_dto::{AppealDetail, BatchDraftBody, CitizenAnswerDraft, CitizenAnswerKind, Draft, DraftKind, LetterDraft};
 
 use crate::app::AppState;
 use crate::appeal::{appeal_detail, earliest_knm};
@@ -45,6 +45,15 @@ fn letter_draft(letter: Letter, to_inn: Option<String>) -> Draft {
         check: letter.check,
         to_inn,
     })
+}
+
+/// Адрес для письма: из обращения («д. 59» точнее, чем дом «57-63»); если он набран от руки не по форме — адрес дома из реестра.
+pub fn letter_address(d: &AppealDetail) -> &str {
+    let house_address = d.house.as_ref().map_or("", |h| h.address.as_str());
+    match d.address.as_deref() {
+        Some(own) if !own.is_empty() && (own.contains(", д. ") || house_address.is_empty()) => own,
+        _ => house_address,
+    }
 }
 
 /// `POST /api/appeals/{id}/draft`: черновик письма.
@@ -165,31 +174,6 @@ pub async fn draft(
     Ok(Json(draft))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn body_defaults() {
-        let request = parse_body(&Body::parse(b"{}").expect("объект")).expect("тело");
-        assert_eq!(
-            (request.kind.as_str(), request.citizen_kind, request.uk_inn),
-            ("uk_request", None, None)
-        );
-        let body = Body::parse(
-            br#"{"kind": "citizen_answer", "citizen_kind": "knm_planned", "uk_inn": ""}"#,
-        )
-        .expect("объект");
-        let request = parse_body(&body).expect("тело");
-        assert_eq!(request.kind.parse(), Ok(DraftKind::CitizenAnswer));
-        assert_eq!(request.citizen_kind.as_deref(), Some("knm_planned"));
-        // пустой ИНН — УК не выбрана
-        assert_eq!(request.uk_inn, None);
-        // вид письма со значением по умолчанию пустым быть не может
-        assert!(parse_body(&Body::parse(br#"{"kind": null}"#).expect("объект")).is_err());
-    }
-}
-
 /// `POST /api/letters/batch`: общий запрос в одну управляющую компанию по нескольким обращениям.
 /// Отправку отмечают как обычно — действием `uk_request_sent` в каждом обращении.
 pub async fn batch_draft(State(app): State<AppState>, Json(body): Json<BatchDraftBody>) -> ApiResult<Json<LetterDraft>> {
@@ -236,5 +220,30 @@ pub async fn batch_draft(State(app): State<AppState>, Json(body): Json<BatchDraf
     match letter_draft(letter, Some(inn)) {
         Draft::Letter(l) => Ok(Json(l)),
         Draft::CitizenAnswer(_) => Err(ApiError::internal("общий запрос собрался не письмом")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn body_defaults() {
+        let request = parse_body(&Body::parse(b"{}").expect("объект")).expect("тело");
+        assert_eq!(
+            (request.kind.as_str(), request.citizen_kind, request.uk_inn),
+            ("uk_request", None, None)
+        );
+        let body = Body::parse(
+            br#"{"kind": "citizen_answer", "citizen_kind": "knm_planned", "uk_inn": ""}"#,
+        )
+        .expect("объект");
+        let request = parse_body(&body).expect("тело");
+        assert_eq!(request.kind.parse(), Ok(DraftKind::CitizenAnswer));
+        assert_eq!(request.citizen_kind.as_deref(), Some("knm_planned"));
+        // пустой ИНН — УК не выбрана
+        assert_eq!(request.uk_inn, None);
+        // вид письма со значением по умолчанию пустым быть не может
+        assert!(parse_body(&Body::parse(br#"{"kind": null}"#).expect("объект")).is_err());
     }
 }

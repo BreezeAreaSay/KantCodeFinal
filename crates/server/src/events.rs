@@ -37,7 +37,9 @@ pub async fn record_event(
 ) -> ApiResult<()> {
     let mut due = None;
     match kind {
-        EventType::UkRequestSent => due = Some(add_workdays(today, app.types.cfg().uk_answer_days)),
+        EventType::UkRequestSent | EventType::OmsuRequestSent => {
+            due = Some(add_workdays(today, app.types.cfg().uk_answer_days));
+        }
         EventType::KnmPlanned => {
             if !truthy(payload.get("date")) {
                 return Err(ApiError::bad_request(
@@ -58,6 +60,17 @@ pub async fn record_event(
             db::exec(
                 db,
                 "update appeals set assignee = $1 where id = $2",
+                &[&inspector, &appeal_id],
+            )
+            .await?;
+        }
+        EventType::HandedOver => {
+            let inspector = inspector_of(payload).ok_or_else(|| {
+                ApiError::bad_request("Для передачи инспектору нужен номер специалиста: payload.inspector")
+            })?;
+            db::exec(
+                db,
+                "update appeals set assignee = $1, stage = 'inspector' where id = $2",
                 &[&inspector, &appeal_id],
             )
             .await?;
@@ -85,13 +98,14 @@ pub async fn record_event(
         EventType::Reopened => {
             db::exec(
                 db,
-                "update appeals set is_open = true, closed_at = null where id = $1",
+                "update appeals set is_open = true, closed_at = null, stage = 'inspector' where id = $1",
                 &[&appeal_id],
             )
             .await?;
         }
         EventType::UkLetterSent
         | EventType::UkAnswered
+        | EventType::AnswerReceived
         | EventType::CitizenAnswered
         | EventType::PriorityAdjusted => {}
     }

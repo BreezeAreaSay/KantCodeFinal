@@ -19,6 +19,7 @@ mod events;
 mod geocode;
 mod houses;
 mod import;
+mod inbox;
 mod intake;
 mod letters;
 mod load;
@@ -31,6 +32,7 @@ mod queue;
 mod recompute;
 mod search;
 mod settings;
+mod stages;
 mod territory;
 mod visits;
 mod web;
@@ -59,7 +61,9 @@ const USAGE: &str = "Помощник жилищного инспектора
                                             закрепить округа за инспекторами, если ещё не закреплены; --force — заново,
                                             --city N — отдать Калининграду N инспекторов вместо доли по обращениям
     inspector rebalance [--dry-run]         раздать открытые обращения заново по округам, передачи пишутся в журнал
-    inspector demo                          добавить для показа неделю действий инспекторов (один раз)
+    inspector stages [--dry-run] [--force]  расставить открытые обращения по этапам: у администратора или у инспектора
+                                            (без --force — только если у инспекторов ещё ничего нет)
+    inspector demo                          добавить для показа неделю действий инспекторов (один раз) и расставить этапы
 
 Настройки — переменные окружения или файл .env в корне проекта: DATABASE_URL, HOST, PORT, WEB_DIST,
 OLLAMA_URL, LLM_MODEL, YANDEX_MAPS_JS_KEY, START_LAT, START_LON.";
@@ -101,6 +105,13 @@ fn router(app: AppState) -> Router {
         .route("/api/appeals/{appeal_id}/draft", post(letters::draft))
         .route("/api/appeals/{appeal_id}/events", post(events::add_event))
         .route("/api/letters/batch", post(letters::batch_draft))
+        .route("/api/inbox", get(inbox::inbox))
+        .route("/api/inbox/{appeal_id}/recipients", get(inbox::recipients))
+        .route("/api/inbox/{appeal_id}/sent", post(inbox::sent))
+        .route("/api/inbox/{appeal_id}/answer", post(inbox::answer))
+        .route("/api/inbox/{appeal_id}/citizen-draft", get(inbox::citizen_draft))
+        .route("/api/inbox/{appeal_id}/close", post(inbox::close))
+        .route("/api/inbox/{appeal_id}/handover", get(inbox::handover_options).post(inbox::handover))
         .route("/api/import", post(import::import_file))
         .route("/api/search", get(search::search))
         .route("/api/houses", get(houses::find_houses))
@@ -186,6 +197,12 @@ async fn recompute_if_stale(app: &App) -> Result<(), String> {
     Ok(())
 }
 
+/// Столбец этапа обращения в базе, загруженной до «Входящих».
+async fn ensure_stage_column(app: &App) -> Result<(), String> {
+    let client = app.pool.get().await.map_err(|e| format!("нет соединения с базой: {e}"))?;
+    stages::ensure_column(&client).await.map_err(|e| e.detail)
+}
+
 /// Закрепляет округа за инспекторами. Без `force` — только если закрепления ещё нет. Возвращает таблицу для печати.
 async fn seed_districts(app: &App, force: bool, city: Option<usize>) -> Result<Option<String>, String> {
     let failed = |e: error::ApiError| e.detail;
@@ -209,6 +226,7 @@ async fn shutdown() {
 async fn serve() -> Result<(), String> {
     let app = Arc::new(app(POOL_SIZE)?);
     auth::init(&app).await.map_err(|e| e.detail)?;
+    ensure_stage_column(&app).await?;
     if let Err(why) = recompute_if_stale(&app).await {
         // без базы сервер всё равно поднимается: запросы ответят ошибкой, пока она не появится
         tracing::warn!("состояние обращений при запуске не проверено: {why}");
@@ -316,16 +334,45 @@ async fn run(args: &[String]) -> Result<(), String> {
             );
             Ok(())
         }
+        Some("stages") if args[1..].iter().all(|f| matches!(f.as_str(), "--dry-run" | "--force")) => {
+            let has = |flag: &str| args[1..].iter().any(|f| f == flag);
+            let app = app(1)?;
+            let mut client = app.pool.get().await.map_err(|e| format!("нет соединения с базой: {e}"))?;
+            let tx = client.transaction().await.map_err(|e| e.to_string())?;
+            let done = stages::distribute(&tx, &app, has("--force")).await.map_err(|e| e.detail)?;
+            // пробный запуск считает так же, но не фиксирует транзакцию
+            if !has("--dry-run") {
+                tx.commit().await.map_err(|e| e.to_string())?;
+            }
+            match done {
+                Some(s) => println!(
+                    "{}открытых обращений {}: у инспектора {} (уже были действия, предписание или КНМ) и ещё {} (каждое пятое по приоритету), у администратора {}",
+                    if has("--dry-run") { "(пробный запуск, ничего не записано) " } else { "" },
+                    s.open, s.with_actions, s.kept, s.admin
+                ),
+                None => println!("этапы уже расставлены (у инспекторов есть обращения); заново — `inspector stages --force`"),
+            }
+            Ok(())
+        }
         Some("demo") if args.len() == 1 => {
             let app = app(1)?;
             let mut client = app.pool.get().await.map_err(|e| format!("нет соединения с базой: {e}"))?;
             let tx = client.transaction().await.map_err(|e| e.to_string())?;
+            stages::ensure_column(&tx).await.map_err(|e| e.detail)?;
+            // демо выбирает обращения по приоритету, а он зависит от этапа: начинаем с одинакового состояния
+            stages::reset(&tx, &app).await.map_err(|e| e.detail)?;
             let done = demo::seed(&tx, &app).await?;
+            // после демо-действий обращения с действиями инспектора переходят к нему, остальные — к администратору
+            let staged = stages::distribute(&tx, &app, true).await.map_err(|e| e.detail)?;
+            let inbox = demo::seed_inbox(&tx, &app).await?;
             tx.commit().await.map_err(|e| e.to_string())?;
             println!(
                 "демо-действия добавлены: {} записей журнала у {} специалистов, закрыто обращений: {}",
                 done.events, done.inspectors, done.closed
             );
+            if let Some(s) = staged {
+                println!("этапы: у инспектора {}, у администратора {}; записей журнала у администратора: {inbox}", s.with_actions + s.kept, s.admin);
+            }
             Ok(())
         }
         Some("-h" | "--help" | "help") => {

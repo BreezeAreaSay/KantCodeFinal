@@ -168,6 +168,7 @@ pub mod routes {
     pub const HOUSES: &str = "/houses";
     pub const COMPANIES: &str = "/companies";
     pub const LOAD: &str = "/load";
+    pub const INBOX: &str = "/inbox";
     pub const DEPARTMENT_APPEALS: &str = "/department/appeals";
 
     pub fn here() -> Memo<String> {
@@ -206,6 +207,7 @@ pub mod routes {
             HOUSES => "К списку домов".into(),
             COMPANIES => "К списку УК".into(),
             LOAD => "К нагрузке отдела".into(),
+            INBOX => "К входящим".into(),
             DEPARTMENT_APPEALS => "К журналу обращений".into(),
             _ => {
                 let (section, id) = path.strip_prefix('/')?.split_once('/')?;
