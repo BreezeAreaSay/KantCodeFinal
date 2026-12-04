@@ -11,6 +11,7 @@ pub mod format;
 pub mod query;
 pub mod shell;
 pub mod ui;
+pub mod visit_notice;
 
 /// Всё, что обычно нужно экрану: `use inspector_web_ui::prelude::*;`
 pub mod prelude {
@@ -20,6 +21,7 @@ pub mod prelude {
     pub use crate::format;
     pub use crate::query::{Mutation, Query, Refresher, Toaster, use_query, use_refresher, use_toaster};
     pub use crate::ui::*;
+    pub use crate::visit_notice::TomorrowVisits;
     pub use inspector_dto as dto;
     pub use leptos::prelude::*;
     pub use leptos_router::components::A;

@@ -160,7 +160,7 @@ fn week_strip(week: &[WeekDay]) -> impl IntoView + use<> {
         <div class="plan__foot">
             <span class="plan__foot-label">"Неделя"</span>
             {days}
-            <A href=routes::DEADLINES attr:class="plan__more">"Сроки →"</A>
+            <A href=routes::DEADLINES attr:class="plan__more">"Календарь →"</A>
         </div>
     }
 }
@@ -510,6 +510,7 @@ pub fn HomePage() -> impl IntoView {
                 <button class="btn btn--primary" on:click=move |_| app.new_appeal_open.set(true)><Icon name="plus"/>"Новое обращение"</button>
             </div>
 
+            <TomorrowVisits/>
             {move || overview.error.get().map(|e| {
                 let message = if overview.data.with(Option::is_some) { format!("{} Ниже — то, что загрузилось раньше.", sentence(&e.message)) } else { e.message };
                 view! {

@@ -137,13 +137,14 @@ fn Rail(open: RwSignal<bool>, on_close: Callback<()>) -> impl IntoView {
                         Some(Role::Manager) => view! {
                             <RailItem href=routes::HOME icon="users" label="Кабинет администратора" exact=true/>
                             <RailItem href=routes::INBOX icon="mail" label="Входящие"/>
+                            <RailItem href=routes::DEADLINES icon="calendar-clock" label="Календарь"/>
                         }.into_any(),
                         _ => view! {
                             <RailItem href=routes::HOME icon="list-checks" label="Мой день" exact=true/>
                             <RailItem href=routes::APPEALS icon="inbox" label="Обращения">
                                 {move || (urgent() > 0).then(|| view! { <span class="rail__count" title="Срочных у вас">{urgent()}</span> })}
                             </RailItem>
-                            <RailItem href=routes::DEADLINES icon="calendar-clock" label="Сроки"/>
+                            <RailItem href=routes::DEADLINES icon="calendar-clock" label="Календарь"/>
                             <RailItem href=routes::VISITS icon="route" label="Выезды"/>
                         }.into_any(),
                     }}

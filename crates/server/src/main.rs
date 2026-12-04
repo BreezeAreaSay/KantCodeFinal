@@ -121,6 +121,7 @@ fn router(app: AppState) -> Router {
         .route("/api/companies/{inn}", get(companies::get_company))
         .route("/api/deadlines", get(deadlines::deadlines))
         .route("/api/visits", get(visits::visits))
+        .route("/api/visits/free-days", get(visits::free_days))
         .route("/api/geocode", get(geocode::geocode))
         .route("/api/overview", get(overview::overview))
         .route("/api/load", get(load::load))
@@ -361,30 +362,23 @@ async fn run(args: &[String]) -> Result<(), String> {
             let mut client = app.pool.get().await.map_err(|e| format!("нет соединения с базой: {e}"))?;
             let tx = client.transaction().await.map_err(|e| e.to_string())?;
             stages::ensure_column(&tx).await.map_err(|e| e.detail)?;
-            let chains;
-            if demo::already(&tx).await? {
-                println!("демо-действия уже добавлены; заново — `inspector-loader load` (или deploy/install.sh --reload), затем `inspector demo`");
-                // базе, где демо уже было до цепочек, они добавляются без сброса этапов
-                chains = demo::seed_chains(&tx, &app).await?;
-            } else {
-                // демо выбирает обращения по приоритету, а он зависит от этапа: начинаем с одинакового состояния
-                stages::reset(&tx, &app).await.map_err(|e| e.detail)?;
-                // цепочки «КНМ → предписание → проверка» у Инспектора 1 и 2 берут обращения раньше основного демо, пока
-                // у инспекторов есть обращения без действий
-                chains = demo::seed_chains(&tx, &app).await?;
-                let done = demo::seed(&tx, &app).await?.ok_or("демо-действия уже добавлены")?;
-                // после демо-действий обращения с действиями инспектора переходят к нему, остальные — к администратору
-                let staged = stages::distribute(&tx, &app, true).await.map_err(|e| e.detail)?;
-                let inbox = demo::seed_inbox(&tx, &app).await?;
-                println!(
-                    "демо-действия добавлены: {} записей журнала у {} специалистов, закрыто обращений: {}",
-                    done.events, done.inspectors, done.closed
-                );
-                if let Some(s) = staged {
-                    println!("этапы: у инспектора {}, у администратора {}; записей журнала у администратора: {inbox}", s.with_actions + s.kept, s.admin);
-                }
-            }
+            // демо выбирает обращения по приоритету, а он зависит от этапа: начинаем с одинакового состояния
+            stages::reset(&tx, &app).await.map_err(|e| e.detail)?;
+            // цепочки «КНМ → предписание → проверка» у Инспектора 1 и 2 берут обращения раньше основного демо, пока
+            // у инспекторов есть обращения без действий; повторно ничего не добавляют
+            let chains = demo::seed_chains(&tx, &app).await?;
+            let done = demo::seed(&tx, &app).await?;
+            // после демо-действий обращения с действиями инспектора переходят к нему, остальные — к администратору
+            let staged = stages::distribute(&tx, &app, true).await.map_err(|e| e.detail)?;
+            let inbox = demo::seed_inbox(&tx, &app).await?;
             tx.commit().await.map_err(|e| e.to_string())?;
+            println!(
+                "демо-действия добавлены: {} записей журнала у {} специалистов, закрыто обращений: {}, перенесено выездов: {}",
+                done.events, done.inspectors, done.closed, done.moved_visits
+            );
+            if let Some(s) = staged {
+                println!("этапы: у инспектора {}, у администратора {}; записей журнала у администратора: {inbox}", s.with_actions + s.kept, s.admin);
+            }
             if chains.appeals > 0 {
                 println!("цепочки КНМ и предписаний: {} обращений, {} записей журнала", chains.appeals, chains.events);
             } else {

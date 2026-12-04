@@ -1,6 +1,6 @@
 //! Окна коротких действий: ответ УК, проверка, приоритет, тип проблемы, передача, закрытие.
 //! Окно одно, поля — по действию. В каждом одна главная кнопка и «Отмена».
-use chrono::NaiveDate;
+use chrono::{Duration, NaiveDate};
 use dto::{AppealDetail, ChainStatus, CitizenStatus, EventType, NewEventBody, UkStatus};
 use inspector_web_ui::prelude::*;
 use serde_json::{Value, json};
@@ -106,6 +106,9 @@ pub(crate) fn ActionWindow() -> impl IntoView {
     let fixed = RwSignal::new(None::<bool>);
     let note = RwSignal::new(String::new());
     let date = RwSignal::new(String::new());
+    let availability = RwSignal::new(None::<serde_json::Value>);
+    let nearest = RwSignal::new(None::<NaiveDate>);
+    let availability_error = RwSignal::new(None::<String>);
     let raise = RwSignal::new(true);
     let amount = RwSignal::new(20i32);
     let code = RwSignal::new(String::new());
@@ -118,6 +121,8 @@ pub(crate) fn ActionWindow() -> impl IntoView {
     let requirement = RwSignal::new(String::new());
     let deadline = RwSignal::new(String::new());
     let check_day = RwSignal::new(String::new());
+    // первый свободный день проверки исполнения не раньше срока: считает сервер с учётом лимита трёх выездов в день
+    let proposed = RwSignal::new(None::<NaiveDate>);
 
     Effect::new(move |_| {
         if !open.get() {
@@ -126,6 +131,28 @@ pub(crate) fn ActionWindow() -> impl IntoView {
         fixed.set(None);
         note.set(String::new());
         date.set(String::new());
+        availability.set(None);
+        nearest.set(None);
+        availability_error.set(None);
+        if kind.get_untracked() == ActionKind::Knm {
+            let who = card.appeal.with_untracked(|a| a.as_ref().and_then(|a| a.assignee));
+            if let (Some(who), Some(today)) = (who, app.today()) {
+                let from = today + Duration::days(1);
+                let to = today + Duration::days(731);
+                leptos::task::spawn_local(async move {
+                    let url = format!("/api/visits/free-days?inspector={who}&from={from}&to={to}");
+                    match api::get::<serde_json::Value>(&url).await {
+                        Ok(data) => {
+                            // ближайший свободный рабочий день считает сервер: календарь праздников есть только у него
+                            let first = data["nearest"].as_str().and_then(|d| d.parse::<NaiveDate>().ok());
+                            if let Some(first) = first { nearest.set(Some(first)); date.set(first.to_string()); }
+                            availability.set(Some(data));
+                        }
+                        Err(e) => availability_error.set(Some(e.message)),
+                    }
+                });
+            } else { availability_error.set(Some("Сначала назначьте инспектора обращения".into())); }
+        }
         raise.set(true);
         amount.set(20);
         code.set(String::new());
@@ -135,6 +162,7 @@ pub(crate) fn ActionWindow() -> impl IntoView {
         number.set(String::new());
         deadline.set(String::new());
         check_day.set(String::new());
+        proposed.set(None);
         // день итога — сегодняшний, пока инспектор не выберет другой
         if matches!(kind.get_untracked(), ActionKind::KnmDone | ActionKind::PrescriptionCheck) {
             date.set(app.today().map(|d| d.to_string()).unwrap_or_default());
@@ -150,6 +178,27 @@ pub(crate) fn ActionWindow() -> impl IntoView {
         // УК сообщила, что всё устранено, — скорее всего этим и закончится
         let fixed_by_uk = card.appeal.with_untracked(|a| a.as_ref().and_then(|a| a.state.as_ref()).is_some_and(|s| s.uk_status == UkStatus::Fixed));
         result.set(if fixed_by_uk { RESULTS[0].to_string() } else { String::new() });
+    });
+
+    // Выбрали срок исполнения — спрашиваем у сервера ближайший свободный день для проверки исполнения.
+    Effect::new(move |_| {
+        let picked = deadline.get();
+        if !open.get_untracked() || kind.get_untracked() != ActionKind::Prescription {
+            return;
+        }
+        let who = card.appeal.with_untracked(|a| a.as_ref().and_then(|a| a.assignee));
+        let (Some(who), Ok(day)) = (who, picked.parse::<NaiveDate>()) else {
+            proposed.set(None);
+            return;
+        };
+        leptos::task::spawn_local(async move {
+            let url = format!("/api/visits/free-days?inspector={who}&from={day}&to={}", day + Duration::days(60));
+            if let Ok(data) = api::get::<serde_json::Value>(&url).await
+                && deadline.get_untracked() == picked
+            {
+                proposed.try_set(data["nearest"].as_str().and_then(|d| d.parse::<NaiveDate>().ok()));
+            }
+        });
     });
 
     // Что отправить — или чего не хватает, чтобы отправить.
@@ -168,9 +217,9 @@ pub(crate) fn ActionWindow() -> impl IntoView {
             }
             ActionKind::Knm => {
                 let day = date.with(|d| d.parse::<NaiveDate>().ok()).ok_or("Укажите дату проверки")?;
-                if app.today().is_some_and(|today| day < today) {
-                    return Err("Дата проверки не может быть раньше сегодняшней");
-                }
+                if app.today().is_some_and(|today| day <= today) { return Err("Дата проверки — не раньше завтрашнего дня"); }
+                let Some(data) = availability.get() else { return Err("Дождитесь загрузки свободных дней"); };
+                if data["days"].as_array().is_some_and(|days| days.iter().any(|v| v["date"].as_str() == Some(&day.to_string()) && v["full"].as_bool() == Some(true))) { return Err("На этот день уже назначено три выезда"); }
                 Ok(Built { payload: with_note(json!({ "date": day })), done: format!("Проверка назначена на {}", format::date_words(day)) })
             }
             ActionKind::Priority => {
@@ -217,11 +266,16 @@ pub(crate) fn ActionWindow() -> impl IntoView {
                 if app.today().is_some_and(|today| until <= today) {
                     return Err("Срок исполнения должен быть позже сегодняшнего дня");
                 }
-                let check = check_day.with(|d| d.parse::<NaiveDate>().ok()).unwrap_or(until);
-                if check < until {
+                // день проверки не выбран — отправляем без него: сервер поставит первый свободный день не раньше срока
+                let chosen = check_day.with(|d| d.parse::<NaiveDate>().ok());
+                if chosen.is_some_and(|check| check < until) {
                     return Err("Проверка исполнения не может быть раньше срока");
                 }
-                let mut payload = json!({ "requirement": what, "deadline": until, "check_date": check });
+                let check = chosen.or(proposed.get()).unwrap_or(until);
+                let mut payload = json!({ "requirement": what, "deadline": until });
+                if let Some(chosen) = chosen {
+                    payload["check_date"] = json!(chosen);
+                }
                 let given = number.with(|n| n.trim().to_string());
                 if !given.is_empty() {
                     payload["number"] = json!(given);
@@ -302,8 +356,22 @@ pub(crate) fn ActionWindow() -> impl IntoView {
                 ActionKind::Knm => view! {
                     <label class="field">
                         <span class="field__label">"Дата проверки"</span>
-                        <input class="input input--date" type="date" min=move || app.today().map(|d| d.to_string())
-                            prop:value=move || date.get() on:input=move |e| date.set(event_target_value(&e))/>
+                        <select class="select" prop:value=move || date.get() on:change=move |e| date.set(event_target_value(&e))>
+                            <option value="">"Загрузка свободных дней…"</option>
+                            {move || {
+                                let Some(today) = app.today() else { return Vec::new() };
+                                let Some(data) = availability.get() else { return Vec::new() };
+                                (1..=731).map(|n| today + Duration::days(n)).map(|d| {
+                                    let count = data["days"].as_array().and_then(|days| days.iter().find(|v| v["date"].as_str() == Some(&d.to_string()))).and_then(|v| v["count"].as_i64()).unwrap_or(0);
+                                    view! { <option value=d.to_string() disabled={count >= 3}>{format!("{} — выездов: {}{}", d.format("%d.%m.%Y"), count, if count >= 3 { " (занят)" } else { "" })}</option> }
+                                }).collect::<Vec<_>>()
+                            }}
+                        </select>
+                        {move || availability_error.get().map(|e| view! { <span class="field__hint">{e}</span> })}
+                        {move || {
+                            let due = card.appeal.with(|a| a.as_ref().and_then(|a| a.state.as_ref()).map(|s| s.reply_due - Duration::days(5)));
+                            (nearest.get().zip(due).is_some_and(|(d, due)| d > due)).then(|| view! { <span class="field__hint">"Свободного рабочего дня в сроке нет: предложен ближайший свободный день."</span> })
+                        }}
                         <span class="field__hint">"Проверка появится в сроках и в выездах на этот день"</span>
                     </label>
                     <Note label="Примечание" value=note/>
@@ -407,9 +475,12 @@ pub(crate) fn ActionWindow() -> impl IntoView {
                         <label class="field">
                             <span class="field__label">"Проверка исполнения"</span>
                             <input class="input input--date" type="date" min=move || deadline.get()
-                                prop:value=move || { let c = check_day.get(); if c.is_empty() { deadline.get() } else { c } }
+                                prop:value=move || { let c = check_day.get(); if !c.is_empty() { c } else { proposed.get().map(|d| d.to_string()).unwrap_or_else(|| deadline.get()) } }
                                 on:input=move |e| check_day.set(event_target_value(&e))/>
-                            <span class="field__hint">"По умолчанию — в день срока. Проверка появится в сроках, календаре и выездах"</span>
+                            <span class="field__hint">{move || match proposed.get() {
+                                Some(d) if check_day.with(String::is_empty) => format!("Ближайший свободный день не раньше срока — {}: у инспектора не больше трёх выездов в день. Проверка появится в сроках, календаре и выездах", format::date_words(d)),
+                                _ => "У инспектора не больше трёх выездов в день: занятый день сервер не примет. Проверка появится в сроках, календаре и выездах".to_string(),
+                            }}</span>
                         </label>
                     }.into_any()
                 }
