@@ -363,6 +363,7 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, 0.5); }
 /* ---------- карта и метки ---------- */
 .map { height: 560px; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--border); background: var(--surface); }
 .pin { width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 600; box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0, 0, 0, .4); }
+.pin--urgent { background: var(--critical); }
 .pin--start { width: auto; height: 24px; margin: -12px 0 0 -26px; padding: 0 9px; border-radius: 6px; background: #0b0b0b; }
 .num-badge { width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 600; flex: none; }
 .num-badge--off { background: var(--surface-3); color: var(--text-3); }

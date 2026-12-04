@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use chrono::NaiveDate;
 use deadpool_postgres::GenericClient;
-use inspector_domain::route::best_order;
+use inspector_domain::route::plan_route;
 use inspector_dto::{InspectorId, LatLon, VisitKind, VisitPoint, VisitsResponse};
 
 use crate::app::{App, AppState};
@@ -22,6 +22,7 @@ pub async fn visits_of(
     day: NaiveDate,
     inspector: Option<InspectorId>,
     start: (Option<f64>, Option<f64>),
+    round_trip: bool,
 ) -> ApiResult<VisitsResponse> {
     let configured = app.settings.start();
     let (start, start_default) = match (start.0.or(configured.0), start.1.or(configured.1)) {
@@ -49,15 +50,25 @@ pub async fn visits_of(
             lon: r.try_get("lon")?,
             demo: Some(r.try_get("is_demo")?),
             inspector: r.try_get("inspector")?,
+            // проверка предписания назначена на свой день и срочной не бывает: срочность — у обращений
+            priority: 3,
+            priority_reason: None,
         });
     }
-    const KNM: &str = "select a.id, a.subsubject, a.assignee, h.id as house_id, h.address, h.lat, h.lon from appeal_state s join appeals a on a.id = s.appeal_id
+    const KNM: &str = "select a.id, a.subsubject, a.assignee, s.severity, h.id as house_id, h.address, h.lat, h.lon from appeal_state s join appeals a on a.id = s.appeal_id
         join houses h on h.id = a.house_id where s.knm_date = $1 ";
     let knm = match &inspector {
         Some(i) => db::rows(db, &format!("{KNM}and a.assignee = $2"), &[&day, i]).await?,
         None => db::rows(db, KNM, &[&day]).await?,
     };
     for r in &knm {
+        // проверка по обращению: авария или угроза жизни — срочно, «нет услуги» — раньше остальных
+        let severity: i32 = r.try_get("severity")?;
+        let (priority, priority_reason) = match severity {
+            3.. => (1, Some(app.types.severity_label(severity).to_string())),
+            2 => (2, Some(app.types.severity_label(severity).to_string())),
+            _ => (3, None),
+        };
         points.push(VisitPoint {
             kind: VisitKind::Knm,
             title: r.try_get("subsubject")?,
@@ -69,6 +80,8 @@ pub async fn visits_of(
             lon: r.try_get("lon")?,
             demo: None,
             inspector: r.try_get("assignee")?,
+            priority,
+            priority_reason,
         });
     }
     // порядок считаем по домам с координатами; остальные встают в конец списка
@@ -85,9 +98,11 @@ pub async fn visits_of(
     let (mut km, mut note) = (None, None);
     let mut ordered = Vec::with_capacity(total);
     if !located.is_empty() {
-        let coordinates: Vec<(f64, f64)> =
-            located.iter().filter_map(|p| p.lat.zip(p.lon)).collect();
-        let route = best_order(start, &coordinates);
+        let stops: Vec<((f64, f64), u8)> = located
+            .iter()
+            .filter_map(|p| Some((p.lat.zip(p.lon)?, p.priority)))
+            .collect();
+        let route = plan_route(start, &stops, round_trip);
         let mut located: Vec<Option<VisitPoint>> = located.into_iter().map(Some).collect();
         ordered.extend(
             route
@@ -116,6 +131,7 @@ pub async fn visits_of(
             lon: start.1,
         }),
         start_default,
+        round_trip,
         note,
     })
 }
@@ -125,10 +141,12 @@ pub async fn visits(State(app): State<AppState>, q: Query) -> ApiResult<Json<Vis
     let day = q.date("day")?;
     let inspector = q.int("inspector")?.map(inspector_id);
     let start = (q.float("start_lat")?, q.float("start_lon")?);
+    // по умолчанию маршрут — круг с возвратом в точку старта
+    let round_trip = if q.text("round_trip").is_some() { q.flag("round_trip")? } else { true };
     let db = app.pool.get().await?;
     let day = match day {
         Some(day) => day,
         None => db::today_of(&db).await?,
     };
-    Ok(Json(visits_of(&db, &app, day, inspector, start).await?))
+    Ok(Json(visits_of(&db, &app, day, inspector, start, round_trip).await?))
 }

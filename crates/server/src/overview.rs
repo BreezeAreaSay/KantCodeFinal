@@ -41,7 +41,7 @@ pub async fn overview(State(app): State<AppState>, q: Query) -> ApiResult<Json<O
     )
     .await?;
     let deadlines = deadline_items(&db, &app, today, None, Some(assignee)).await?;
-    let trips = visits_of(&db, &app, today, Some(assignee), (None, None)).await?;
+    let trips = visits_of(&db, &app, today, Some(assignee), (None, None), true).await?;
     // год назад — тот же день недели, поэтому сдвиг на 364 дня, а не на 365
     let (start, year) = (plus_days(today, -29), 364);
     let mut got: HashMap<NaiveDate, i64> = HashMap::new();
