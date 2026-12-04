@@ -150,3 +150,23 @@ pub async fn visits(State(app): State<AppState>, q: Query) -> ApiResult<Json<Vis
     };
     Ok(Json(visits_of(&db, &app, day, inspector, start, round_trip).await?))
 }
+
+/// Количество назначений, включая обращения без привязанного дома.
+pub async fn visit_count(db: &impl GenericClient, inspector: InspectorId, day: NaiveDate, except: Option<i64>) -> ApiResult<i64> {
+    let row = db::one(db, "select (select count(*) from appeal_state s join appeals a on a.id = s.appeal_id where a.assignee = $1 and s.knm_date = $2 and ($3::bigint is null or a.id <> $3)) + (select count(*) from prescriptions p where p.inspector = $1 and p.check_date = $2 and p.status in ('действует', 'срок истёк, проверка не проведена')) as n", &[&inspector, &day, &except]).await?;
+    Ok(row.try_get("n")?)
+}
+
+/// Дни с числом назначенных выездов в заданном интервале.
+pub async fn free_days(State(app): State<AppState>, q: Query) -> ApiResult<Json<serde_json::Value>> {
+    let inspector = inspector_id(q.required_int("inspector")?);
+    if inspector <= 0 { return Err(crate::error::ApiError::bad_request("Укажите инспектора")); }
+    let from = q.date("from")?.ok_or_else(|| crate::error::ApiError::bad_request("Укажите начало периода"))?;
+    let to = q.date("to")?.ok_or_else(|| crate::error::ApiError::bad_request("Укажите конец периода"))?;
+    if to < from || (to - from).num_days() > 730 { return Err(crate::error::ApiError::bad_request("Период должен составлять не более 731 дня")); }
+    let db = app.pool.get().await?;
+    let rows = db::rows(&db, "select day, count(*)::bigint as n from (select s.knm_date as day from appeal_state s join appeals a on a.id = s.appeal_id where a.assignee = $1 and s.knm_date between $2 and $3 union all select p.check_date from prescriptions p where p.inspector = $1 and p.check_date between $2 and $3 and p.status in ('действует', 'срок истёк, проверка не проведена')) v group by day order by day", &[&inspector, &from, &to]).await?;
+    let mut days = Vec::new();
+    for row in rows { let day: NaiveDate = row.try_get("day")?; let count: i64 = row.try_get("n")?; days.push(serde_json::json!({"date": day, "count": count, "full": count >= 3})); }
+    Ok(Json(serde_json::json!({"inspector": inspector, "from": from, "to": to, "days": days})))
+}

@@ -127,8 +127,11 @@ pub async fn seed(db: &impl GenericClient, app: &App) -> Result<Done, String> {
             put(db, app, a, EventType::UkAnswered, json!({ "fixed": fixed }), (who, answered), &mut done).await.map_err(failed)?;
             let next = plus_days(answered, 1).min(today);
             if !fixed {
-                let knm = d(2).format("%Y-%m-%d").to_string();
+                let mut day = d(2);
+                while crate::visits::visit_count(db, who, day, None).await.map_err(failed)? >= 3 { day = plus_days(day, 1); }
+                let knm = day.format("%Y-%m-%d").to_string();
                 put(db, app, a, EventType::KnmPlanned, json!({ "date": knm }), (who, next), &mut done).await.map_err(failed)?;
+                recompute(db, app, Some(&[a.id]), today).await.map_err(failed)?;
             } else if i < 4 {
                 put(db, app, a, EventType::CitizenAnswered, json!({ "final": true }), (who, next), &mut done).await.map_err(failed)?;
                 put(db, app, a, EventType::Closed, json!({}), (who, next), &mut done).await.map_err(failed)?;

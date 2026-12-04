@@ -1,6 +1,6 @@
 //! Окна коротких действий: ответ УК, проверка, приоритет, тип проблемы, передача, закрытие.
 //! Окно одно, поля — по действию. В каждом одна главная кнопка и «Отмена».
-use chrono::NaiveDate;
+use chrono::{Datelike, Duration, NaiveDate};
 use dto::{AppealDetail, CitizenStatus, EventType, NewEventBody, UkStatus};
 use inspector_web_ui::prelude::*;
 use serde_json::{Value, json};
@@ -97,6 +97,9 @@ pub(crate) fn ActionWindow() -> impl IntoView {
     let fixed = RwSignal::new(None::<bool>);
     let note = RwSignal::new(String::new());
     let date = RwSignal::new(String::new());
+    let availability = RwSignal::new(None::<serde_json::Value>);
+    let nearest = RwSignal::new(None::<NaiveDate>);
+    let availability_error = RwSignal::new(None::<String>);
     let raise = RwSignal::new(true);
     let amount = RwSignal::new(20i32);
     let code = RwSignal::new(String::new());
@@ -111,6 +114,27 @@ pub(crate) fn ActionWindow() -> impl IntoView {
         fixed.set(None);
         note.set(String::new());
         date.set(String::new());
+        availability.set(None);
+        nearest.set(None);
+        availability_error.set(None);
+        if kind.get_untracked() == ActionKind::Knm {
+            let who = card.appeal.with_untracked(|a| a.as_ref().and_then(|a| a.assignee));
+            if let (Some(who), Some(today)) = (who, app.today()) {
+                let from = today + Duration::days(1);
+                let to = today + Duration::days(731);
+                leptos::task::spawn_local(async move {
+                    let url = format!("/api/visits/free-days?inspector={who}&from={from}&to={to}");
+                    match api::get::<serde_json::Value>(&url).await {
+                        Ok(data) => {
+                            let full = |d: NaiveDate| data["days"].as_array().is_some_and(|days| days.iter().any(|v| v["date"].as_str() == Some(&d.to_string()) && v["full"].as_bool() == Some(true)));
+                            if let Some(first) = (1..=731).map(|n| today + Duration::days(n)).find(|d| d.weekday().number_from_monday() <= 5 && !full(*d)) { nearest.set(Some(first)); date.set(first.to_string()); }
+                            availability.set(Some(data));
+                        }
+                        Err(e) => availability_error.set(Some(e.message)),
+                    }
+                });
+            } else { availability_error.set(Some("Сначала назначьте инспектора обращения".into())); }
+        }
         raise.set(true);
         amount.set(20);
         code.set(String::new());
@@ -138,9 +162,9 @@ pub(crate) fn ActionWindow() -> impl IntoView {
             }
             ActionKind::Knm => {
                 let day = date.with(|d| d.parse::<NaiveDate>().ok()).ok_or("Укажите дату проверки")?;
-                if app.today().is_some_and(|today| day < today) {
-                    return Err("Дата проверки не может быть раньше сегодняшней");
-                }
+                if app.today().is_some_and(|today| day <= today) { return Err("Дата проверки — не раньше завтрашнего дня"); }
+                let Some(data) = availability.get() else { return Err("Дождитесь загрузки свободных дней"); };
+                if data["days"].as_array().is_some_and(|days| days.iter().any(|v| v["date"].as_str() == Some(&day.to_string()) && v["full"].as_bool() == Some(true))) { return Err("На этот день уже назначено три выезда"); }
                 Ok(Built { payload: with_note(json!({ "date": day })), done: format!("Проверка назначена на {}", format::date_words(day)) })
             }
             ActionKind::Priority => {
@@ -221,8 +245,22 @@ pub(crate) fn ActionWindow() -> impl IntoView {
                 ActionKind::Knm => view! {
                     <label class="field">
                         <span class="field__label">"Дата проверки"</span>
-                        <input class="input input--date" type="date" min=move || app.today().map(|d| d.to_string())
-                            prop:value=move || date.get() on:input=move |e| date.set(event_target_value(&e))/>
+                        <select class="select" prop:value=move || date.get() on:change=move |e| date.set(event_target_value(&e))>
+                            <option value="">"Загрузка свободных дней…"</option>
+                            {move || {
+                                let Some(today) = app.today() else { return Vec::new() };
+                                let Some(data) = availability.get() else { return Vec::new() };
+                                (1..=731).map(|n| today + Duration::days(n)).map(|d| {
+                                    let count = data["days"].as_array().and_then(|days| days.iter().find(|v| v["date"].as_str() == Some(&d.to_string()))).and_then(|v| v["count"].as_i64()).unwrap_or(0);
+                                    view! { <option value=d.to_string() disabled=count >= 3>{format!("{} — выездов: {}{}", d.format("%d.%m.%Y"), count, if count >= 3 { " (занят)" } else { "" })}</option> }
+                                }).collect::<Vec<_>>()
+                            }}
+                        </select>
+                        {move || availability_error.get().map(|e| view! { <span class="field__hint">{e}</span> })}
+                        {move || {
+                            let due = card.appeal.with(|a| a.as_ref().and_then(|a| a.state.as_ref()).map(|s| s.reply_due - Duration::days(5)));
+                            (nearest.get().zip(due).is_some_and(|(d, due)| d > due)).then(|| view! { <span class="field__hint">"Свободного рабочего дня в сроке нет: предложен ближайший свободный день."</span> })
+                        }}
                         <span class="field__hint">"Проверка появится в сроках и в выездах на этот день"</span>
                     </label>
                     <Note label="Примечание" value=note/>

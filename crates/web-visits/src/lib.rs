@@ -371,6 +371,8 @@ pub fn VisitsPage() -> impl IntoView {
                 </div>
             </div>
 
+            <TomorrowVisits/>
+            {move || (day.get().or_else(|| app.today()) == app.today()).then(|| view! { <div class="note">"Выезды на сегодня зафиксированы"</div> })}
             <div class="visits">
                 <div class="vstack" class:is-stale=move || visits.loading.get() && visits.data.with(Option::is_some)>
                     <Show when=move || !all.get()>

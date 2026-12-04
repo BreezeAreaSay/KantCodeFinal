@@ -96,6 +96,7 @@ fn router(app: AppState) -> Router {
         .route("/api/companies/{inn}", get(companies::get_company))
         .route("/api/deadlines", get(deadlines::deadlines))
         .route("/api/visits", get(visits::visits))
+        .route("/api/visits/free-days", get(visits::free_days))
         .route("/api/geocode", get(geocode::geocode))
         .route("/api/overview", get(overview::overview))
         .route("/api/load", get(load::load))
