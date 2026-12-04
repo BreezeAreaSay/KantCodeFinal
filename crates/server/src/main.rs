@@ -278,7 +278,9 @@ async fn run(args: &[String]) -> Result<(), String> {
         }
         Some("recompute") if args.len() == 1 => {
             let started = Instant::now();
-            let n = recompute_all(&app(1)?).await?;
+            let app = app(1)?;
+            ensure_stage_column(&app).await?;
+            let n = recompute_all(&app).await?;
             println!(
                 "пересчитано обращений: {n}, за {} мс",
                 started.elapsed().as_millis()
@@ -362,6 +364,9 @@ async fn run(args: &[String]) -> Result<(), String> {
             stages::ensure_column(&tx).await.map_err(|e| e.detail)?;
             // демо выбирает обращения по приоритету, а он зависит от этапа: начинаем с одинакового состояния
             stages::reset(&tx, &app).await.map_err(|e| e.detail)?;
+            // цепочки «КНМ → предписание → проверка» у Инспектора 1 и 2 берут обращения раньше основного демо, пока
+            // у инспекторов есть обращения без действий; повторно ничего не добавляют
+            let chains = demo::seed_chains(&tx, &app).await?;
             let done = demo::seed(&tx, &app).await?;
             // после демо-действий обращения с действиями инспектора переходят к нему, остальные — к администратору
             let staged = stages::distribute(&tx, &app, true).await.map_err(|e| e.detail)?;
@@ -373,6 +378,11 @@ async fn run(args: &[String]) -> Result<(), String> {
             );
             if let Some(s) = staged {
                 println!("этапы: у инспектора {}, у администратора {}; записей журнала у администратора: {inbox}", s.with_actions + s.kept, s.admin);
+            }
+            if chains.appeals > 0 {
+                println!("цепочки КНМ и предписаний: {} обращений, {} записей журнала", chains.appeals, chains.events);
+            } else {
+                println!("цепочки КНМ и предписаний уже добавлены или нет подходящих обращений");
             }
             Ok(())
         }

@@ -32,7 +32,7 @@ pub async fn visits_of(
     // специалиста № 0 нет: такой номер, как и пустой, значит «все»
     let inspector = inspector.filter(|&i| i != 0);
     let mut points = Vec::new();
-    const CHECKS: &str = "select p.id, p.violation_type, p.is_demo, p.inspector, h.id as house_id, h.address, h.lat, h.lon from prescriptions p join houses h on h.id = p.house_id
+    const CHECKS: &str = "select p.id, p.violation_type, p.is_demo, p.inspector, p.appeal_id, h.id as house_id, h.address, h.lat, h.lon from prescriptions p join houses h on h.id = p.house_id
         where p.check_date = $1 and p.status in ('действует', 'срок истёк, проверка не проведена') ";
     let checks = match &inspector {
         Some(i) => db::rows(db, &format!("{CHECKS}and p.inspector = $2"), &[&day, i]).await?,
@@ -43,7 +43,7 @@ pub async fn visits_of(
             kind: VisitKind::PrescriptionCheck,
             title: r.try_get("violation_type")?,
             prescription_id: Some(r.try_get("id")?),
-            appeal_id: None,
+            appeal_id: r.try_get("appeal_id")?,
             house_id: Some(r.try_get("house_id")?),
             address: r.try_get("address")?,
             lat: r.try_get("lat")?,
@@ -155,6 +155,21 @@ pub async fn visits(State(app): State<AppState>, q: Query) -> ApiResult<Json<Vis
 pub async fn visit_count(db: &impl GenericClient, inspector: InspectorId, day: NaiveDate, except: Option<i64>) -> ApiResult<i64> {
     let row = db::one(db, "select (select count(*) from appeal_state s join appeals a on a.id = s.appeal_id where a.assignee = $1 and s.knm_date = $2 and ($3::bigint is null or a.id <> $3)) + (select count(*) from prescriptions p where p.inspector = $1 and p.check_date = $2 and p.status in ('действует', 'срок истёк, проверка не проведена')) as n", &[&inspector, &day, &except]).await?;
     Ok(row.try_get("n")?)
+}
+
+/// Первый рабочий день не раньше `from`, на который у инспектора ещё нет трёх выездов. День блокируется до конца
+/// транзакции, поэтому две одновременные выдачи не займут один последний выезд.
+pub async fn first_free_day(db: &impl GenericClient, inspector: InspectorId, from: NaiveDate) -> ApiResult<NaiveDate> {
+    // `add_workdays` не включает день, от которого считает: от вчера — значит первый рабочий день не раньше `from`
+    let mut day = inspector_domain::letters::add_workdays(from.pred_opt().unwrap_or(from), 1);
+    for _ in 0..800 {
+        crate::events::lock_visit_day(db, inspector, day).await?;
+        if visit_count(db, inspector, day, None).await? < 3 {
+            return Ok(day);
+        }
+        day = inspector_domain::letters::add_workdays(day, 1);
+    }
+    Err(crate::error::ApiError::bad_request("У инспектора нет свободных дней для проверки исполнения на ближайшие два года"))
 }
 
 /// Дни с числом назначенных выездов в заданном интервале.

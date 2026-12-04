@@ -3,7 +3,7 @@
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
-use crate::common::{is_false, AppealId, CitizenStatus, Counts, HouseId, InspectorId, ProblemRef, Reason, Severity, UkRef, UkStatus};
+use crate::common::{is_false, AppealId, ChainStatus, CitizenStatus, Counts, HouseId, InspectorId, ProblemRef, Reason, Severity, UkRef, UkStatus};
 
 /// Строка очереди. Такие же строки приходят в карточке дома (`open_appeals`), в обзоре дня (`take_now`)
 /// и в ответе на загрузку файла (`top`).
@@ -50,8 +50,20 @@ pub struct QueueItem {
     pub citizen_status: CitizenStatus,
     /// До какого дня ждём ответ УК.
     pub uk_due: Option<NaiveDate>,
-    /// Дата назначенного контрольного мероприятия.
+    /// Дата назначенного контрольного мероприятия; после отмеченного итога — `null`.
     pub knm_date: Option<NaiveDate>,
+    /// Цепочка «КНМ → предписание → проверка»: где обращение сейчас.
+    #[serde(default)]
+    pub chain: ChainStatus,
+    /// Номер действующего предписания.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prescription_number: Option<String>,
+    /// Срок исполнения действующего предписания.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prescription_deadline: Option<NaiveDate>,
+    /// День проверки исполнения действующего предписания.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prescription_check: Option<NaiveDate>,
     /// Кто ведёт.
     pub assignee: Option<InspectorId>,
     /// Управляющая компания дома; `null`, если дома нет или УК не найдена.

@@ -66,7 +66,10 @@ create table if not exists appeal_state (
     uk_due date, knm_date date,
     -- срок инспектора: к этой дате нужно организовать контрольное мероприятие; пусто только у строк,
     -- посчитанных до появления срока (сервер при запуске добавляет колонку и досчитывает открытые обращения)
-    inspect_due date
+    inspect_due date,
+    -- цепочка «КНМ → предписание → проверка»: см. db/chain.sql
+    chain_status text not null default 'нет',
+    presc_number text, presc_deadline date, presc_check date
 );
 create index if not exists appeal_state_score on appeal_state (score desc, appeal_id);
 
@@ -102,9 +105,11 @@ create table if not exists prescriptions (
     house_id bigint references houses (id), uk_inn text references companies (inn),
     violation_type text, requirement text,
     issued_date date, deadline_date date, check_date date, status text,
-    inspector int references inspectors (id), is_demo boolean not null default true
+    inspector int references inspectors (id), is_demo boolean not null default true,
+    appeal_id bigint references appeals (id) on delete set null   -- обращение, из которого выдано; у демонстрационных пусто
 );
 create index if not exists prescriptions_house on prescriptions (house_id, deadline_date);
+create index if not exists prescriptions_appeal on prescriptions (appeal_id);
 create index if not exists prescriptions_check on prescriptions (check_date);
 
 -- Очередь заданий для модели: обработчик берёт строки со статусом «новое».

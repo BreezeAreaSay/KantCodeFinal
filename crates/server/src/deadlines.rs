@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use chrono::NaiveDate;
 use deadpool_postgres::GenericClient;
-use inspector_dto::{DeadlineItem, DeadlineKind, DeadlinesResponse, InspectorId};
+use inspector_dto::{ChainStatus, DeadlineItem, DeadlineKind, DeadlinesResponse, InspectorId};
 
 use crate::app::{App, AppState, plus_days};
 use crate::db;
@@ -24,7 +24,7 @@ pub async fn deadline_items(
     let assignee = assignee.filter(|&a| a != 0);
     let mut items = Vec::new();
     // только обращения этапа «у инспектора»: у обращения на этапе администратора срока проверки инспектору нет
-    const APPEALS: &str = "select a.id, a.address, a.received, a.assignee, a.problem_code, a.subsubject, s.uk_due, s.knm_date, s.inspect_due, s.citizen_status
+    const APPEALS: &str = "select a.id, a.address, a.received, a.assignee, a.problem_code, a.subsubject, s.uk_due, s.knm_date, s.inspect_due, s.chain_status, s.citizen_status
         from appeal_state s join appeals a on a.id = s.appeal_id where a.is_open and a.stage = 'inspector' ";
     let appeals = match &assignee {
         Some(a) => db::rows(db, &format!("{APPEALS}and a.assignee = $1"), &[a]).await?,
@@ -48,9 +48,10 @@ pub async fn deadline_items(
                 days: (date - today).num_days() as i32,
             })
         };
-        // срок инспектора: пока проверка не назначена; назначена — в списке остаётся сама проверка
+        // срок инспектора: пока проверка не назначена и не проведена; назначена — в списке остаётся сама проверка,
+        // проведена — дальше идут предписание и его проверка
         let knm: Option<NaiveDate> = r.try_get("knm_date")?;
-        if knm.is_none() {
+        if knm.is_none() && r.try_get::<_, &str>("chain_status")? == ChainStatus::NoChain.as_str() {
             let inspect = app.inspect_due(
                 r.try_get("inspect_due")?,
                 received,
@@ -75,7 +76,7 @@ pub async fn deadline_items(
             items.push(item(knm, DeadlineKind::Knm)?);
         }
     }
-    const PRESCRIPTIONS: &str = "select p.id, p.deadline_date, p.check_date, p.status, p.violation_type, p.inspector, p.is_demo, h.id as house_id, h.address
+    const PRESCRIPTIONS: &str = "select p.id, p.deadline_date, p.check_date, p.status, p.violation_type, p.inspector, p.is_demo, p.appeal_id, h.id as house_id, h.address
         from prescriptions p left join houses h on h.id = p.house_id
         where p.status in ('действует', 'срок истёк, проверка не проведена') ";
     let prescriptions = match &assignee {
@@ -87,7 +88,8 @@ pub async fn deadline_items(
             Ok(DeadlineItem {
                 date,
                 kind,
-                appeal_id: None,
+                // предписание, выданное из обращения, ведёт и в него
+                appeal_id: r.try_get("appeal_id")?,
                 prescription_id: Some(r.try_get("id")?),
                 house_id: r.try_get("house_id")?,
                 address: r.try_get("address")?,

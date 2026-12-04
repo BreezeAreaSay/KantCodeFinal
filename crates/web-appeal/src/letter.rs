@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use dto::{
-    AppealDetail, CitizenAnswerKind, CompanyBrief, CompanySearchQuery, Draft, DraftBody, DraftKind, EventType, NewEventBody, UkStatus,
+    AppealDetail, ChainStatus, CitizenAnswerKind, CompanyBrief, CompanySearchQuery, Draft, DraftBody, DraftKind, EventType, NewEventBody, UkStatus,
 };
 use inspector_domain::anonymize::leaks;
 use inspector_web_ui::prelude::*;
@@ -15,6 +15,9 @@ use crate::model::{company_title, last_event, use_card};
 
 /// Какой ответ предложить, если его не подсказали: о том, что по обращению уже сделано.
 fn default_citizen_kind(a: &AppealDetail) -> CitizenAnswerKind {
+    if let Some(kind) = chain_kind(a) {
+        return kind;
+    }
     if a.state.as_ref().is_some_and(|s| s.knm_date.is_some()) {
         return CitizenAnswerKind::KnmPlanned;
     }
@@ -22,6 +25,32 @@ fn default_citizen_kind(a: &AppealDetail) -> CitizenAnswerKind {
         return CitizenAnswerKind::UkLetterSent;
     }
     a.hints.iter().find_map(|h| h.suggest.as_ref()?.citizen_kind).unwrap_or(CitizenAnswerKind::UkLetterSent)
+}
+
+/// Ответ по цепочке «КНМ → предписание → проверка»: о чём заявителю пора сообщить. `None` — цепочки нет.
+fn chain_kind(a: &AppealDetail) -> Option<CitizenAnswerKind> {
+    match a.state.as_ref()?.chain {
+        ChainStatus::NoViolation => Some(CitizenAnswerKind::KnmNoViolation),
+        ChainStatus::Fixed => Some(CitizenAnswerKind::PrescriptionDone),
+        ChainStatus::NotFixed => Some(CitizenAnswerKind::PrescriptionNotDone),
+        ChainStatus::Active => {
+            // новое предписание после «не исполнено» — отдельный ответ: прежнее не исполнено, выдано новое
+            let failed_before = a
+                .events
+                .iter()
+                .rev()
+                .take_while(|e| e.r#type != EventType::KnmDone)
+                .any(|e| e.r#type == EventType::PrescriptionChecked && e.payload.get("fixed").and_then(|v| v.as_bool()) == Some(false));
+            Some(if failed_before { CitizenAnswerKind::PrescriptionNotDone } else { CitizenAnswerKind::PrescriptionIssued })
+        }
+        ChainStatus::NeedPrescription | ChainStatus::NoChain => None,
+    }
+}
+
+/// Итоговый ли ответ: после него обращение можно закрывать. Сообщение об итоге проверки без нарушения и об
+/// исполнении предписания — итоговое; о выданном предписании — нет, дальше проверка исполнения.
+fn is_final_by_default(kind: CitizenAnswerKind) -> bool {
+    matches!(kind, CitizenAnswerKind::KnmNoViolation | CitizenAnswerKind::PrescriptionDone)
 }
 
 /// Выбранный вид ответа расходится с тем, что сделано по обращению и по дому.
@@ -37,6 +66,18 @@ fn citizen_kind_warning(a: &AppealDetail, kind: CitizenAnswerKind) -> Option<&'s
             .as_ref()
             .is_none_or(|h| h.active_prescriptions.is_empty())
             .then_some("Действующих предписаний по дому нет: проверьте, подходит ли такой ответ."),
+        CitizenAnswerKind::KnmNoViolation => (!a.events.iter().any(|e| e.r#type == EventType::KnmDone && e.payload.get("violation").and_then(|v| v.as_bool()) == Some(false)))
+            .then_some("По обращению нет отмеченного итога проверки «нарушений нет». Сначала отметьте итог."),
+        CitizenAnswerKind::PrescriptionIssued => {
+            (!a.events.iter().any(|e| e.r#type == EventType::PrescriptionIssued)).then_some("Предписание ещё не выдано, поэтому срока в ответе нет. Сначала выдайте предписание.")
+        }
+        CitizenAnswerKind::PrescriptionDone => (!a.events.iter().any(|e| e.r#type == EventType::PrescriptionChecked && e.payload.get("fixed").and_then(|v| v.as_bool()) == Some(true)))
+            .then_some("Исполнение предписания ещё не отмечено. Сначала отметьте итог проверки исполнения."),
+        CitizenAnswerKind::PrescriptionNotDone => {
+            let failed = a.events.iter().any(|e| e.r#type == EventType::PrescriptionChecked && e.payload.get("fixed").and_then(|v| v.as_bool()) == Some(false));
+            let renewed = a.state.as_ref().is_some_and(|s| s.chain == ChainStatus::Active) && chain_kind(a) == Some(CitizenAnswerKind::PrescriptionNotDone);
+            if !failed { Some("Предписание не отмечено как не исполненное: сначала отметьте итог проверки исполнения.") } else if !renewed { Some("Новое предписание ещё не выдано, поэтому срока в ответе нет. Сначала выдайте его.") } else { None }
+        }
         CitizenAnswerKind::UkLetterSent => {
             let own = a.events.iter().any(|e| matches!(e.r#type, EventType::UkRequestSent | EventType::UkLetterSent));
             // запрос по такой же проблеме мог уйти по соседнему обращению этого дома
@@ -147,10 +188,11 @@ pub(crate) fn LetterWindow() -> impl IntoView {
         }
         let Some(a) = card.appeal.get_untracked() else { return };
         let request = card.letter.get_untracked();
-        citizen_kind.set(request.citizen_kind.unwrap_or_else(|| default_citizen_kind(&a)));
+        let kind = request.citizen_kind.unwrap_or_else(|| default_citizen_kind(&a));
+        citizen_kind.set(kind);
         company.set(None);
         picking.set(request.pick_company);
-        is_final.set(false);
+        is_final.set(is_final_by_default(kind));
         save.error.set(None);
         load();
     });
@@ -306,7 +348,7 @@ pub(crate) fn LetterWindow() -> impl IntoView {
                             view! {
                                 <label class="check">
                                     <input type="radio" name="citizen-kind" prop:checked=move || citizen_kind.get() == k
-                                        on:change=move |_| { citizen_kind.set(k); load(); }/>
+                                        on:change=move |_| { citizen_kind.set(k); is_final.set(is_final_by_default(k)); load(); }/>
                                     <span>{label}{demo}</span>
                                 </label>
                             }

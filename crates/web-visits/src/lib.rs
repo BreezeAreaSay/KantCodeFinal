@@ -115,7 +115,7 @@ fn VisitRow(n: usize, point: VisitPoint, #[prop(optional_no_strip)] inspector: O
                 })}
             </div>
             <div class="visit__ref">
-                {point.prescription_id.map(|id| view! { <span title="Номер предписания">{id}</span><DemoTag/> })}
+                {point.prescription_id.map(|id| view! { <span title="Номер предписания">{id}</span>{(point.demo == Some(true)).then(|| view! { <DemoTag/> })} })}
                 {point.appeal_id.map(|id| view! { <A href=move || routes::with_back(&routes::appeal(id), &here.get())>{format!("обращение №\u{a0}{id}")}</A> })}
             </div>
             <div class="visit__meta">

@@ -31,6 +31,14 @@ wire_enum! {
         KnmPlanned = "knm_planned",
         /// По дому действует предписание.
         PrescriptionActive = "prescription_active",
+        /// Контрольное мероприятие проведено, нарушений не выявлено.
+        KnmNoViolation = "knm_no_violation",
+        /// Выявлено нарушение, выдано предписание со сроком.
+        PrescriptionIssued = "prescription_issued",
+        /// Предписание исполнено, нарушение устранено.
+        PrescriptionDone = "prescription_done",
+        /// Предписание не исполнено, выдано новое со сроком.
+        PrescriptionNotDone = "prescription_not_done",
     }
 }
 

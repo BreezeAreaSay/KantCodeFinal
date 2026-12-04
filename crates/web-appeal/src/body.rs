@@ -188,6 +188,30 @@ fn event_note(e: &AppealEvent, meta: Option<&Meta>, app: App) -> String {
                 _ => "Доказательств нет",
             }.to_string());
         }
+        EventType::KnmDone => {
+            parts.push(if flag("violation") { "Нарушение выявлено" } else { "Нарушений не выявлено" }.to_string());
+            let held = text("date").parse::<chrono::NaiveDate>().ok();
+            if let Some(date) = held {
+                parts.push(format!("Проверка проведена {}", format::date_full(date)));
+            }
+        }
+        EventType::PrescriptionIssued => {
+            if !text("number").is_empty() {
+                parts.push(format!("Предписание № {}", text("number")));
+            }
+            if let Ok(date) = text("deadline").parse::<chrono::NaiveDate>() {
+                parts.push(format!("Срок исполнения — до {}", format::date_full(date)));
+            }
+            if let Some(date) = e.due_date {
+                parts.push(format!("Проверка исполнения — {}", format::date_full(date)));
+            }
+            if !text("requirement").is_empty() {
+                parts.push(text("requirement"));
+            }
+        }
+        EventType::PrescriptionChecked => {
+            parts.push(if flag("fixed") { "Предписание исполнено, нарушение устранено" } else { "Предписание не исполнено" }.to_string());
+        }
         EventType::HandedOver => {
             if let Some(to) = e.payload.get("inspector").and_then(|v| v.as_i64()) {
                 parts.push(format!("Кому: {}", app.inspector_name(to as dto::InspectorId)));

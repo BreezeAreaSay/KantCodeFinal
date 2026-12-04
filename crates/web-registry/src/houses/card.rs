@@ -285,9 +285,10 @@ fn History(records: Vec<dto::ManagementRecord>) -> impl IntoView {
     }
 }
 
-/// «Действующие предписания». Предписания в прототипе выдуманы, поэтому весь блок с пометкой «демо».
+/// «Действующие предписания». Выдуманные для показа помечены «демо»; выданные из обращения ведут в него.
 #[component]
 fn Prescriptions(list: Vec<dto::Prescription>) -> impl IntoView {
+    let any_demo = list.iter().any(|p| p.is_demo);
     let body = if list.is_empty() {
         view! { <p class="reg-text">"Действующих предписаний по дому нет."</p> }.into_any()
     } else {
@@ -298,10 +299,15 @@ fn Prescriptions(list: Vec<dto::Prescription>) -> impl IntoView {
                         Some(d) => format!("проверка {}", format::date_full(d)),
                         None => "проверка не назначена".to_string(),
                     };
+                    let from = p.appeal_id.map(|id| view! { " · "<A href=routes::appeal(id) attr:class="linkmore">{format!("обращение №\u{a0}{id}")}</A> });
                     view! {
                         <li>
                             <div class="reg-duties__what">{p.requirement}</div>
-                            <div class="reg-duties__meta">{format!("{} · {} · выдано {}", p.violation_type, p.id, format::date_full(p.issued_date))}</div>
+                            <div class="reg-duties__meta">
+                                {format!("{} · {} · выдано {}", p.violation_type, p.id, format::date_full(p.issued_date))}
+                                {p.is_demo.then(|| view! { " "<DemoTag/> })}
+                                {from}
+                            </div>
                             <div class="reg-duties__state">
                                 <PrescriptionState status=p.status/>
                                 <span>{format!("срок до {} · {check}", format::date_full(p.deadline_date))}</span>
@@ -313,5 +319,5 @@ fn Prescriptions(list: Vec<dto::Prescription>) -> impl IntoView {
         }
         .into_any()
     };
-    view! { <div class="card"><div class="card__body"><h3 class="hstack">"Действующие предписания"<DemoTag/></h3>{body}</div></div> }
+    view! { <div class="card"><div class="card__body"><h3 class="hstack">"Действующие предписания"{any_demo.then(|| view! { <DemoTag/> })}</h3>{body}</div></div> }
 }

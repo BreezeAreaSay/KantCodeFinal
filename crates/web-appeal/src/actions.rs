@@ -1,11 +1,11 @@
 //! Окна коротких действий: ответ УК, проверка, приоритет, тип проблемы, передача, закрытие.
 //! Окно одно, поля — по действию. В каждом одна главная кнопка и «Отмена».
 use chrono::{Duration, NaiveDate};
-use dto::{AppealDetail, CitizenStatus, EventType, NewEventBody, UkStatus};
+use dto::{AppealDetail, ChainStatus, CitizenStatus, EventType, NewEventBody, UkStatus};
 use inspector_web_ui::prelude::*;
 use serde_json::{Value, json};
 
-use crate::model::{ActionKind, POINTS, use_card};
+use crate::model::{ActionKind, POINTS, Target, last_event, payload_text, use_card};
 
 const OTHER: &str = "Другое";
 /// Чем закончилось обращение: список для закрытия.
@@ -27,6 +27,9 @@ impl ActionKind {
             ActionKind::Problem => "Исправить тип проблемы",
             ActionKind::Assign => "Передать обращение",
             ActionKind::Close => "Закрыть обращение",
+            ActionKind::KnmDone => "Итог проверки",
+            ActionKind::Prescription => "Выдать предписание",
+            ActionKind::PrescriptionCheck => "Итог проверки исполнения",
         }
     }
 
@@ -38,6 +41,9 @@ impl ActionKind {
             ActionKind::Problem => "Сохранить тип проблемы",
             ActionKind::Assign => "Передать",
             ActionKind::Close => "Закрыть обращение",
+            ActionKind::KnmDone => "Записать итог",
+            ActionKind::Prescription => "Выдать предписание",
+            ActionKind::PrescriptionCheck => "Записать итог",
         }
     }
 
@@ -49,6 +55,9 @@ impl ActionKind {
             ActionKind::Problem => EventType::ProblemChanged,
             ActionKind::Assign => EventType::Assigned,
             ActionKind::Close => EventType::Closed,
+            ActionKind::KnmDone => EventType::KnmDone,
+            ActionKind::Prescription => EventType::PrescriptionIssued,
+            ActionKind::PrescriptionCheck => EventType::PrescriptionChecked,
         }
     }
 }
@@ -106,6 +115,14 @@ pub(crate) fn ActionWindow() -> impl IntoView {
     let inspector = RwSignal::new(String::new());
     let result = RwSignal::new(String::new());
     let confirmed = RwSignal::new(false);
+    // итог проверки и предписание
+    let violation = RwSignal::new(None::<bool>);
+    let number = RwSignal::new(String::new());
+    let requirement = RwSignal::new(String::new());
+    let deadline = RwSignal::new(String::new());
+    let check_day = RwSignal::new(String::new());
+    // первый свободный день проверки исполнения не раньше срока: считает сервер с учётом лимита трёх выездов в день
+    let proposed = RwSignal::new(None::<NaiveDate>);
 
     Effect::new(move |_| {
         if !open.get() {
@@ -141,10 +158,47 @@ pub(crate) fn ActionWindow() -> impl IntoView {
         code.set(String::new());
         inspector.set(String::new());
         confirmed.set(false);
+        violation.set(None);
+        number.set(String::new());
+        deadline.set(String::new());
+        check_day.set(String::new());
+        proposed.set(None);
+        // день итога — сегодняшний, пока инспектор не выберет другой
+        if matches!(kind.get_untracked(), ActionKind::KnmDone | ActionKind::PrescriptionCheck) {
+            date.set(app.today().map(|d| d.to_string()).unwrap_or_default());
+        }
+        // новое предписание после «не исполнено» начинается с прежнего требования: его обычно повторяют
+        let again = card.appeal.with_untracked(|a| {
+            a.as_ref().filter(|a| a.state.as_ref().is_some_and(|s| s.chain == ChainStatus::NotFixed)).and_then(|a| {
+                a.events.iter().rev().find(|e| e.r#type == EventType::PrescriptionIssued).map(|e| payload_text(e, "requirement"))
+            })
+        });
+        requirement.set(if kind.get_untracked() == ActionKind::Prescription { again.unwrap_or_default() } else { String::new() });
         save.error.set(None);
         // УК сообщила, что всё устранено, — скорее всего этим и закончится
         let fixed_by_uk = card.appeal.with_untracked(|a| a.as_ref().and_then(|a| a.state.as_ref()).is_some_and(|s| s.uk_status == UkStatus::Fixed));
         result.set(if fixed_by_uk { RESULTS[0].to_string() } else { String::new() });
+    });
+
+    // Выбрали срок исполнения — спрашиваем у сервера ближайший свободный день для проверки исполнения.
+    Effect::new(move |_| {
+        let picked = deadline.get();
+        if !open.get_untracked() || kind.get_untracked() != ActionKind::Prescription {
+            return;
+        }
+        let who = card.appeal.with_untracked(|a| a.as_ref().and_then(|a| a.assignee));
+        let (Some(who), Ok(day)) = (who, picked.parse::<NaiveDate>()) else {
+            proposed.set(None);
+            return;
+        };
+        leptos::task::spawn_local(async move {
+            let url = format!("/api/visits/free-days?inspector={who}&from={day}&to={}", day + Duration::days(60));
+            if let Ok(data) = api::get::<serde_json::Value>(&url).await
+                && deadline.get_untracked() == picked
+            {
+                proposed.try_set(data["nearest"].as_str().and_then(|d| d.parse::<NaiveDate>().ok()));
+            }
+        });
     });
 
     // Что отправить — или чего не хватает, чтобы отправить.
@@ -190,6 +244,57 @@ pub(crate) fn ActionWindow() -> impl IntoView {
                 let to = inspector.with(|i| i.parse::<dto::InspectorId>().ok()).ok_or("Выберите специалиста")?;
                 Ok(Built { payload: with_note(json!({ "inspector": to })), done: format!("Обращение передано: {}", app.inspector_name(to)) })
             }
+            ActionKind::KnmDone => {
+                let found = violation.get().ok_or("Отметьте, выявлено ли нарушение")?;
+                let planned = card.appeal.with(|a| a.as_ref().and_then(|a| a.state.as_ref()).and_then(|s| s.knm_date));
+                let day = date.with(|d| d.parse::<NaiveDate>().ok()).ok_or("Укажите дату проведения проверки")?;
+                if planned.is_some_and(|p| day < p) {
+                    return Err("Дата не может быть раньше назначенной проверки");
+                }
+                if app.today().is_some_and(|today| day > today) {
+                    return Err("Проверка ещё не проведена: дата позже сегодняшней");
+                }
+                let done = if found { "Итог записан: нарушение выявлено" } else { "Итог записан: нарушений не выявлено" };
+                Ok(Built { payload: with_note(json!({ "violation": found, "date": day })), done: done.into() })
+            }
+            ActionKind::Prescription => {
+                let what = requirement.with(|r| r.trim().to_string());
+                if what.is_empty() {
+                    return Err("Напишите, что требуется сделать");
+                }
+                let until = deadline.with(|d| d.parse::<NaiveDate>().ok()).ok_or("Укажите срок исполнения")?;
+                if app.today().is_some_and(|today| until <= today) {
+                    return Err("Срок исполнения должен быть позже сегодняшнего дня");
+                }
+                // день проверки не выбран — отправляем без него: сервер поставит первый свободный день не раньше срока
+                let chosen = check_day.with(|d| d.parse::<NaiveDate>().ok());
+                if chosen.is_some_and(|check| check < until) {
+                    return Err("Проверка исполнения не может быть раньше срока");
+                }
+                let check = chosen.or(proposed.get()).unwrap_or(until);
+                let mut payload = json!({ "requirement": what, "deadline": until });
+                if let Some(chosen) = chosen {
+                    payload["check_date"] = json!(chosen);
+                }
+                let given = number.with(|n| n.trim().to_string());
+                if !given.is_empty() {
+                    payload["number"] = json!(given);
+                }
+                Ok(Built { payload, done: format!("Предписание выдано, проверка исполнения — {}", format::date_words(check)) })
+            }
+            ActionKind::PrescriptionCheck => {
+                let ok = fixed.get().ok_or("Отметьте, устранено ли нарушение")?;
+                let issued = card.appeal.with(|a| a.as_ref().and_then(|a| last_event(a, EventType::PrescriptionIssued).map(|e| e.date)));
+                let day = date.with(|d| d.parse::<NaiveDate>().ok()).ok_or("Укажите дату проверки")?;
+                if issued.is_some_and(|i| day < i) {
+                    return Err("Проверка не может быть раньше выдачи предписания");
+                }
+                if app.today().is_some_and(|today| day > today) {
+                    return Err("Проверка ещё не проведена: дата позже сегодняшней");
+                }
+                let done = if ok { "Предписание исполнено" } else { "Предписание не исполнено: выдайте новое" };
+                Ok(Built { payload: with_note(json!({ "fixed": ok, "date": day })), done: done.into() })
+            }
             ActionKind::Close => {
                 let how = result.get();
                 if how.is_empty() {
@@ -211,11 +316,16 @@ pub(crate) fn ActionWindow() -> impl IntoView {
         let Ok(Built { payload, done }) = built() else { return };
         let Some(id) = card.appeal.with_untracked(|a| a.as_ref().map(|a| a.id)) else { return };
         let url = format!("/api/appeals/{id}/events");
+        // «не устранено» — сразу форма нового предписания: старое уже закрыто как «не исполнено»
+        let again = kind.get_untracked() == ActionKind::PrescriptionCheck && fixed.get_untracked() == Some(false);
         let event = NewEventBody { r#type: kind.get_untracked().event(), payload, author: Some(app.inspector.get_untracked()) };
         save.run(async move { api::post::<AppealDetail, _>(&url, &event).await }, move |detail| {
             card.applied(detail);
             save.toaster.show(done);
             open.set(false);
+            if again {
+                request_animation_frame(move || card.open(Target::Action(ActionKind::Prescription)));
+            }
         });
     };
 
@@ -319,6 +429,83 @@ pub(crate) fn ActionWindow() -> impl IntoView {
                             }}</span>
                         </label>
                         <Note label="Примечание" value=note/>
+                    }.into_any()
+                }
+                ActionKind::KnmDone => {
+                    let planned = card.appeal.with_untracked(|a| a.as_ref().and_then(|a| a.state.as_ref()).and_then(|s| s.knm_date));
+                    view! {
+                        <div class="field">
+                            <span class="field__label">"Итог проверки"</span>
+                            <div>
+                                <Segmented label="Итог проверки" value=violation
+                                    options=vec![(Some(false), "Нарушений нет"), (Some(true), "Есть нарушение")]/>
+                            </div>
+                            <span class="field__hint">{move || match violation.get() {
+                                Some(true) => "Дальше — предписание со сроком исполнения",
+                                Some(false) => "Дальше — ответ заявителю, обращение закроется",
+                                None => "Нарушение есть — выдаётся предписание; нет — отвечаем заявителю",
+                            }}</span>
+                        </div>
+                        <label class="field">
+                            <span class="field__label">"Дата проведения"</span>
+                            <input class="input input--date" type="date" min=planned.map(|d| d.to_string()) max=move || app.today().map(|d| d.to_string())
+                                prop:value=move || date.get() on:input=move |e| date.set(event_target_value(&e))/>
+                            {planned.map(|d| view! { <span class="field__hint">{format!("Проверка была назначена на {}", format::date_words(d))}</span> })}
+                        </label>
+                        <Note label="Примечание" hint="Например: что выявлено, номер акта" value=note/>
+                    }.into_any()
+                }
+                ActionKind::Prescription => {
+                    let again = card.appeal.with_untracked(|a| a.as_ref().and_then(|a| a.state.as_ref()).is_some_and(|s| s.chain == ChainStatus::NotFixed));
+                    view! {
+                        {again.then(|| view! {
+                            <div class="note note--info"><Icon name="info"/><div>"Прежнее предписание закрыто как «не исполнено». Новое получает новый срок: назначьте его по масштабу работ."</div></div>
+                        })}
+                        <label class="field">
+                            <span class="field__label">"Номер предписания"</span>
+                            <input class="input" type="text" prop:value=move || number.get() on:input=move |e| number.set(event_target_value(&e))/>
+                            <span class="field__hint">"Если не указать, номер присвоит система"</span>
+                        </label>
+                        <Note label="Что требуется сделать" value=requirement/>
+                        <label class="field">
+                            <span class="field__label">"Срок исполнения"</span>
+                            <input class="input input--date" type="date" min=move || app.today().map(|d| d.to_string())
+                                prop:value=move || deadline.get() on:input=move |e| deadline.set(event_target_value(&e))/>
+                        </label>
+                        <label class="field">
+                            <span class="field__label">"Проверка исполнения"</span>
+                            <input class="input input--date" type="date" min=move || deadline.get()
+                                prop:value=move || { let c = check_day.get(); if !c.is_empty() { c } else { proposed.get().map(|d| d.to_string()).unwrap_or_else(|| deadline.get()) } }
+                                on:input=move |e| check_day.set(event_target_value(&e))/>
+                            <span class="field__hint">{move || match proposed.get() {
+                                Some(d) if check_day.with(String::is_empty) => format!("Ближайший свободный день не раньше срока — {}: у инспектора не больше трёх выездов в день. Проверка появится в сроках, календаре и выездах", format::date_words(d)),
+                                _ => "У инспектора не больше трёх выездов в день: занятый день сервер не примет. Проверка появится в сроках, календаре и выездах".to_string(),
+                            }}</span>
+                        </label>
+                    }.into_any()
+                }
+                ActionKind::PrescriptionCheck => {
+                    let until = card.appeal.with_untracked(|a| a.as_ref().and_then(|a| a.state.as_ref()).and_then(|s| s.prescription_deadline));
+                    view! {
+                        <div class="field">
+                            <span class="field__label">"Что показала проверка"</span>
+                            <div>
+                                <Segmented label="Что показала проверка" value=fixed
+                                    options=vec![(Some(true), "Нарушение устранено"), (Some(false), "Не устранено")]/>
+                            </div>
+                            <span class="field__hint">{move || match fixed.get() {
+                                Some(false) => "Предписание закроется как «не исполнено», сразу откроется форма нового",
+                                Some(true) => "Дальше — ответ заявителю, обращение закроется",
+                                None => "Не устранено — выдаётся новое предписание с новым сроком",
+                            }}</span>
+                        </div>
+                        <label class="field">
+                            <span class="field__label">"Дата проверки"</span>
+                            <input class="input input--date" type="date" max=move || app.today().map(|d| d.to_string())
+                                prop:value=move || date.get() on:input=move |e| date.set(event_target_value(&e))/>
+                            {until.map(|d| view! { <span class="field__hint">{format!("Срок исполнения — до {}; проверка раньше срока — досрочная", format::date_words(d))}</span> })}
+                        </label>
+                        <Note label="Примечание" hint="Например: что сделано, чем подтверждено — акт, фотографии" value=note/>
                     }.into_any()
                 }
                 ActionKind::Close => {

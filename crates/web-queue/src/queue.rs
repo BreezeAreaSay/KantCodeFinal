@@ -103,10 +103,15 @@ async fn load(scope: Scope, pages: u32, version: u32, prev: Option<Loaded>) -> R
 /// Строка очереди и подпись «Инспектор N» для области «Весь отдел».
 type Row = (QueueItem, Option<String>);
 
+/// Проверка назначена или уже проведена (цепочка предписания началась): срок «организовать проверку» выполнен.
+fn inspection_done(it: &QueueItem) -> bool {
+    it.knm_date.is_some() || it.chain != dto::ChainStatus::NoChain
+}
+
 /// Ближайший из двух сроков строки и подпись, какой это срок: «проверка» (организовать контрольное мероприятие,
 /// пока оно не назначено) или «ответ» (заявителю). Дней до срока; отрицательное — срок вышел.
 fn nearest_due(it: &QueueItem) -> (&'static str, i32) {
-    if it.knm_date.is_none() && it.inspect_days_left <= it.days_left {
+    if !inspection_done(it) && it.inspect_days_left <= it.days_left {
         ("проверка", it.inspect_days_left)
     } else {
         ("ответ", it.days_left)
@@ -131,13 +136,14 @@ fn due_tip(it: &QueueItem) -> String {
         format::date_words(it.reply_due),
         format::days_left_short(i64::from(it.days_left))
     );
-    match it.knm_date {
-        None => format!(
+    match (it.knm_date, it.chain) {
+        (Some(_), _) => format!("проверка назначена, {reply}"),
+        (None, dto::ChainStatus::NoChain) => format!(
             "проверку организовать до {} ({}), {reply}",
             format::date_words(it.inspect_due),
             format::days_left_short(i64::from(it.inspect_days_left))
         ),
-        Some(_) => format!("проверка назначена, {reply}"),
+        (None, _) => format!("проверка проведена, {reply}"),
     }
 }
 
@@ -592,6 +598,15 @@ mod tests {
         assert_eq!(nearest_due(&item(5, 5, None)), ("проверка", 5));
         // если ответ ближе (в конфиге запас до срока ответа меньше срока проверки) — подпись «ответ»
         assert_eq!(nearest_due(&item(2, 4, None)), ("ответ", 2));
+    }
+
+    /// Проверка проведена (цепочка предписания началась): срок «организовать проверку» выполнен, остаётся ответ заявителю.
+    #[test]
+    fn nearest_due_after_the_inspection_was_held() {
+        let mut held = item(12, -9, None);
+        held.chain = dto::ChainStatus::Active;
+        assert_eq!(nearest_due(&held), ("ответ", 12));
+        assert!(due_tip(&held).starts_with("проверка проведена"));
     }
 
     #[test]

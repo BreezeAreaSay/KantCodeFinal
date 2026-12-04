@@ -92,7 +92,9 @@ fn Entry(item: TimelineItem, show_kind: bool) -> impl IntoView {
     let is_appeal = item.kind == TimelineKind::Appeal;
     let is_open = is_appeal && item.open == Some(true);
     let title = filled(&item.title).unwrap_or_else(|| if is_appeal { "Без темы" } else { "Без заголовка" }.to_string());
-    let title = match (is_open, item.appeal_id) {
+    // открытое обращение, а у действий и предписаний — их обращение, чтобы цепочку можно было открыть целиком
+    let linked = is_open || matches!(item.kind, TimelineKind::Action | TimelineKind::Prescription);
+    let title = match (linked, item.appeal_id) {
         (true, Some(id)) => view! { <A href=move || routes::with_back(&routes::appeal(id), &here.get()) attr:class="reg-feed__link">{title}</A> }.into_any(),
         _ => view! { <span>{title}</span> }.into_any(),
     };

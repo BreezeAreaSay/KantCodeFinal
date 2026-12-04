@@ -122,6 +122,113 @@ pub fn brief(row: &BriefRow<'_>, sent: Option<NaiveDate>, house_pending: bool) -
     }
 }
 
+/// Цепочка «контрольное мероприятие → предписание → проверка исполнения», как её считает сервер.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Chain<'a> {
+    /// Статус из `appeal_state.chain_status`: «нет», «нарушений нет», «нужно предписание», «предписание действует»,
+    /// «устранено», «не исполнено».
+    pub status: &'a str,
+    /// Номер действующего предписания.
+    pub number: Option<&'a str>,
+    /// Срок исполнения действующего предписания.
+    pub deadline: Option<NaiveDate>,
+    /// День проверки исполнения.
+    pub check: Option<NaiveDate>,
+}
+
+/// Строка очереди для обращения на цепочке предписания; `None` — цепочки нет. Назначенная, но ещё не проведённая
+/// проверка важнее: её строка выводится раньше (см. [`brief`]), поэтому вызывающий берёт эту строку, только когда
+/// `knm_date` пуст.
+pub fn chain_brief(chain: &Chain<'_>) -> Option<Brief> {
+    let state = |text: String| Brief {
+        kind: BriefKind::State,
+        text,
+    };
+    Some(match chain.status {
+        "нужно предписание" => state("Нарушение выявлено · выдать предписание".to_string()),
+        "не исполнено" => state("Предписание не исполнено · выдать новое".to_string()),
+        "предписание действует" => state(format!(
+            "Предписание до {} · проверка {}",
+            ddmm(chain.deadline),
+            ddmm(chain.check.or(chain.deadline))
+        )),
+        "нарушений нет" => state("Нарушений не выявлено · ответить заявителю".to_string()),
+        "устранено" => state("Предписание исполнено · ответить заявителю".to_string()),
+        _ => return None,
+    })
+}
+
+/// Шаг по цепочке КНМ и предписания; `None` — цепочки нет и шаг выбирает [`next_step`]. Берётся до [`next_step`]:
+/// после итога проверки статусы УК уже ничего не говорят о том, что делать дальше.
+pub fn chain_step(
+    chain: &Chain<'_>,
+    knm_date: Option<NaiveDate>,
+    today: NaiveDate,
+    reply_due: NaiveDate,
+) -> Option<NextStep> {
+    let step = |code: &str, title: &str, why: String| NextStep {
+        code: code.to_string(),
+        title: title.to_string(),
+        why,
+    };
+    let number = chain
+        .number
+        .map(|n| format!(" № {n}"))
+        .unwrap_or_default();
+    if let Some(date) = knm_date.filter(|&d| d <= today) {
+        return Some(step(
+            "knm_done",
+            "Отметить итог проверки",
+            format!(
+                "Проверка была назначена на {}: отметьте, выявлено ли нарушение.",
+                ddmm(Some(date))
+            ),
+        ));
+    }
+    Some(match chain.status {
+        "нужно предписание" => step(
+            "prescription_issue",
+            "Выдать предписание",
+            "Проверка нашла нарушение: выдайте предписание со сроком исполнения.".to_string(),
+        ),
+        "не исполнено" => step(
+            "prescription_issue",
+            "Выдать предписание",
+            format!("Предписание{number} не исполнено: выдайте новое с новым сроком."),
+        ),
+        "предписание действует" => {
+            let check = chain.check.or(chain.deadline);
+            let late = check.is_some_and(|d| d < today);
+            step(
+                "prescription_check",
+                &format!("Проверить исполнение до {}", ddmm(check)),
+                format!(
+                    "Предписание{number}, срок исполнения — до {}.{}",
+                    ddmm(chain.deadline),
+                    if late { " Срок проверки вышел." } else { "" }
+                ),
+            )
+        }
+        "нарушений нет" => step(
+            "citizen_answer",
+            "Ответить заявителю",
+            format!(
+                "Проверка не выявила нарушений. Срок ответа — до {}.",
+                ddmm(Some(reply_due))
+            ),
+        ),
+        "устранено" => step(
+            "citizen_answer",
+            "Ответить заявителю",
+            format!(
+                "Предписание{number} исполнено, нарушение устранено. Срок ответа — до {}.",
+                ddmm(Some(reply_due))
+            ),
+        ),
+        _ => return None,
+    })
+}
+
 /// Другое открытое обращение того же дома, насколько оно нужно для выбора шага.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Related<'a> {
@@ -147,7 +254,8 @@ pub struct StepState<'a> {
     pub knm_date: Option<NaiveDate>,
 }
 
-/// Следующий шаг по обращению. `code`: closed, uk_answered, knm_planned, choose_uk, citizen_answer, uk_request.
+/// Следующий шаг по обращению. `code`: closed, uk_answered, knm_planned, choose_uk, citizen_answer, uk_request,
+/// knm_done, prescription_issue, prescription_check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NextStep {
     pub code: String,
@@ -408,6 +516,47 @@ mod tests {
         assert_eq!(s.code, "citizen_answer");
         let s = next_step(&st("устранено", "нет ответа"), None, &[], due);
         assert_eq!(s.code, "citizen_answer");
+    }
+
+    #[test]
+    fn chain_leads_the_inspector() {
+        let today = d("2026-11-17").unwrap();
+        let reply = d("2026-12-17").unwrap();
+        let chain = |status, check: Option<&str>| Chain {
+            status,
+            number: Some("12"),
+            deadline: d("2026-11-25"),
+            check: check.and_then(d),
+        };
+        // нет цепочки — шаг выбирает next_step
+        assert_eq!(chain_step(&chain("нет", None), None, today, reply), None);
+        assert_eq!(chain_brief(&chain("нет", None)), None);
+        // проверка назначена на будущее: шага по цепочке ещё нет
+        assert_eq!(chain_step(&chain("нет", None), d("2026-11-20"), today, reply), None);
+        // день проверки наступил — отметить итог
+        let s = chain_step(&chain("нет", None), d("2026-11-17"), today, reply).unwrap();
+        assert_eq!((s.code.as_str(), s.title.as_str()), ("knm_done", "Отметить итог проверки"));
+        let s = chain_step(&chain("нужно предписание", None), None, today, reply).unwrap();
+        assert_eq!((s.code.as_str(), s.title.as_str()), ("prescription_issue", "Выдать предписание"));
+        let s = chain_step(&chain("не исполнено", None), None, today, reply).unwrap();
+        assert_eq!(s.code, "prescription_issue");
+        assert_eq!(s.why, "Предписание № 12 не исполнено: выдайте новое с новым сроком.");
+        let s = chain_step(&chain("предписание действует", Some("2026-11-26")), None, today, reply).unwrap();
+        assert_eq!((s.code.as_str(), s.title.as_str()), ("prescription_check", "Проверить исполнение до 26.11"));
+        assert_eq!(s.why, "Предписание № 12, срок исполнения — до 25.11.");
+        // день проверки без отдельной даты равен сроку; вышел — напоминание
+        let late = chain_step(&chain("предписание действует", None), None, d("2026-11-30").unwrap(), reply).unwrap();
+        assert_eq!(late.title, "Проверить исполнение до 25.11");
+        assert!(late.why.ends_with("Срок проверки вышел."));
+        for status in ["нарушений нет", "устранено"] {
+            let s = chain_step(&chain(status, None), None, today, reply).unwrap();
+            assert_eq!((s.code.as_str(), s.title.as_str()), ("citizen_answer", "Ответить заявителю"));
+        }
+        assert_eq!(
+            chain_brief(&chain("предписание действует", Some("2026-11-26"))).unwrap().text,
+            "Предписание до 25.11 · проверка 26.11"
+        );
+        assert_eq!(chain_brief(&chain("не исполнено", None)).unwrap().kind, BriefKind::State);
     }
 
     #[test]

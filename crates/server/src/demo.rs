@@ -88,7 +88,7 @@ async fn rebalance_visits(db: &impl GenericClient, app: &App, today: NaiveDate) 
 pub async fn seed(db: &impl GenericClient, app: &App) -> Result<Done, String> {
     let failed = |e: crate::error::ApiError| e.detail;
     let today = db::today_of(db).await.map_err(failed)?;
-    let already: i64 = db::one(db, "select count(*) as n from events where payload->>'demo' = 'true'", &[])
+    let already: i64 = db::one(db, "select count(*) as n from events where payload->>'demo' = 'true' and payload->>'demo_chain' is null", &[])
         .await
         .map_err(failed)?
         .try_get("n")
@@ -234,4 +234,172 @@ pub async fn seed_inbox(db: &impl GenericClient, app: &App) -> Result<usize, Str
     let ids: Vec<i64> = appeals.iter().map(|a| a.id).collect();
     recompute(db, app, Some(&ids), today).await.map_err(failed)?;
     Ok(written)
+}
+
+/// У каких инспекторов готовятся цепочки.
+const CHAIN_INSPECTORS: [InspectorId; 2] = [1, 2];
+
+/// Как далеко в цепочке дошло обращение. Дни — смещение от «сегодня».
+#[derive(Clone, Copy)]
+enum Path {
+    /// КНМ: нарушения нет → ответ заявителю → закрыто.
+    NoViolation,
+    /// КНМ: нарушение → предписание → исполнено → ответ → закрыто.
+    Executed,
+    /// КНМ: нарушение → предписание → не исполнено → новое предписание (идёт срок).
+    NotExecutedThenNew,
+    /// КНМ: нарушение → предписание, проверка исполнения завтра.
+    PrescriptionActive,
+    /// КНМ: нарушение, предписание ещё не выдано.
+    AwaitingPrescription,
+    /// КНМ: нарушение → предписание → исполнено, заявителю ещё не ответили.
+    ExecutedNotAnswered,
+    /// КНМ назначена на прошлый день, итог не отмечен: на показе — «Отметить итог».
+    KnmWithoutResult { held_days_ago: i64 },
+    /// Предписание, срок которого наступил, проверка исполнения назначена заранее: на показе — «Проверить исполнение».
+    PrescriptionDue { deadline_days_ago: i64, check_today: bool },
+}
+
+/// Что получилось: для отчёта в консоль.
+#[derive(Default)]
+pub struct Chains {
+    pub appeals: usize,
+    pub events: usize,
+}
+
+fn day_text(day: NaiveDate) -> String {
+    day.format("%Y-%m-%d").to_string()
+}
+
+/// Пройденные цепочки второй половины процесса на обращениях Инспектора 1 и Инспектора 2: чтобы на показе было что
+/// открыть и нажать «сегодня». Правила выездов не ослабляются: КНМ назначается не раньше следующего дня после дня
+/// назначения, проверки исполнения встают на свободные дни (не больше трёх выездов в день у инспектора).
+///
+/// - **Не дошло до итога:** КНМ назначена на прошлые дни (у Инспектора 1 — 16.11, у Инспектора 2 — 13.11), итог не
+///   отмечен; предписание, срок которого наступил, с проверкой исполнения на прошлый день или сегодня, назначенной заранее.
+/// - **Пройдено:** нет нарушения; предписание исполнено; не исполнено → новое; предписание действует; нарушение выявлено,
+///   предписания ещё нет; исполнено, заявителю ещё не ответили.
+///
+/// Берутся самые старые открытые обращения инспектора с домом и без единого действия (запускать до [`seed`], пока такие
+/// есть); до передачи они проходят «Входящие» администратора (запросы в УК и администрацию, ответ «не устранено»).
+/// Цепочки укладываются в последние десять дней (обращение старше). Пишется тем же путём, что из интерфейса
+/// (`record_event`), с пометкой `"demo": true` и `"demo_chain": true`. Повторно ничего не добавляет.
+pub async fn seed_chains(db: &impl GenericClient, app: &App) -> Result<Chains, String> {
+    let failed = |e: crate::error::ApiError| e.detail;
+    let sql_err = |e: tokio_postgres::Error| e.to_string();
+    let already: i64 = db::one(db, "select count(*) as n from events where payload->>'demo_chain' = 'true'", &[])
+        .await
+        .map_err(failed)?
+        .try_get("n")
+        .map_err(sql_err)?;
+    let mut done = Chains::default();
+    if already > 0 {
+        return Ok(done);
+    }
+    let today = db::today_of(db).await.map_err(failed)?;
+    let mut ids = Vec::new();
+    for who in CHAIN_INSPECTORS {
+        let paths = [
+            Path::NoViolation,
+            Path::Executed,
+            Path::NotExecutedThenNew,
+            if who == 1 { Path::PrescriptionActive } else { Path::AwaitingPrescription },
+            Path::ExecutedNotAnswered,
+            Path::KnmWithoutResult { held_days_ago: if who == 1 { 1 } else { 4 } },
+            Path::PrescriptionDue { deadline_days_ago: if who == 1 { 2 } else { 3 }, check_today: who == 1 },
+        ];
+        // самая длинная цепочка занимает 10 дней после поступления
+        let pool = db::rows(
+            db,
+            "select a.id, a.house_id from appeals a
+              where a.is_open and a.assignee = $1 and a.house_id is not null and a.received <= $2::date - 11
+                and not exists (select 1 from events e where e.appeal_id = a.id and e.type <> 'assigned')
+              order by a.received, a.id limit $3",
+            &[&who, &today, &(paths.len() as i64)],
+        )
+        .await
+        .map_err(failed)?;
+        for (r, path) in pool.iter().zip(paths) {
+            let a = Appeal { id: r.try_get("id").map_err(sql_err)?, house_id: r.try_get("house_id").map_err(sql_err)? };
+            // все цепочки укладываются в последние десять дней: s(n) — n-й день от начала (поступление раньше него),
+            // t(n) — n дней от «сегодня»; так итоги попадают и в «неделю» кабинета администратора
+            let s = |n: i64| plus_days(today, n - 10);
+            let t = |n: i64| plus_days(today, n);
+            ids.push(a.id);
+            done.appeals += 1;
+            let (a_id, a_house) = (a.id, a.house_id);
+            let mut put = |kind: EventType, mut payload: Value, by: Option<InspectorId>, day: NaiveDate| {
+                payload["demo"] = json!(true);
+                payload["demo_chain"] = json!(true);
+                done.events += 1;
+                async move { record_event(db, app, (a_id, a_house), kind, &payload, by, day).await }
+            };
+            let admin = |mut payload: Value| {
+                payload["by"] = json!("demo.manager");
+                payload
+            };
+            // администратор: запросы в УК и администрацию, ответ «не устранено», передача инспектору
+            let sent = json!({ "body": "Запрос направлен (демо)", "to_email": "", "to_name": "" });
+            put(EventType::UkRequestSent, admin(sent.clone()), None, s(0)).await.map_err(failed)?;
+            put(EventType::OmsuRequestSent, admin(sent), None, s(0)).await.map_err(failed)?;
+            put(EventType::AnswerReceived, admin(json!({ "from": "uk", "evidence": "photo", "note": "" })), None, s(2)).await.map_err(failed)?;
+            put(EventType::UkAnswered, admin(json!({ "fixed": false })), None, s(3)).await.map_err(failed)?;
+            put(EventType::HandedOver, admin(json!({ "inspector": who, "reason": "not_fixed" })), None, s(3)).await.map_err(failed)?;
+
+            let by = Some(who);
+            // проверка проводится не раньше следующего дня после назначения; «ждёт предписания» — вчера
+            let (planned, held) = match path {
+                Path::AwaitingPrescription => (t(-3), t(-1)),
+                Path::KnmWithoutResult { held_days_ago } => (s(3), t(-held_days_ago)),
+                _ => (s(3), s(5)),
+            };
+            put(EventType::KnmPlanned, json!({ "date": day_text(held) }), by, planned).await.map_err(failed)?;
+            if matches!(path, Path::KnmWithoutResult { .. }) {
+                continue;
+            }
+            let violation = !matches!(path, Path::NoViolation);
+            let note = if violation { "Составлен акт проверки" } else { "Акт проверки: замечаний нет" };
+            put(EventType::KnmDone, json!({ "violation": violation, "date": day_text(held), "note": note }), by, held).await.map_err(failed)?;
+            let requirement = "Устранить выявленное нарушение и представить подтверждающие документы";
+            // день проверки исполнения не указываем: сервер сам ставит первый свободный не раньше срока (до трёх выездов в день)
+            let issue = |deadline: NaiveDate| json!({ "requirement": requirement, "deadline": day_text(deadline) });
+            let answer = |kind: &str, last: bool| json!({ "final": last, "kind": kind, "body": "Ответ заявителю (демо)" });
+            match path {
+                Path::NoViolation => {
+                    put(EventType::CitizenAnswered, answer("knm_no_violation", true), by, s(6)).await.map_err(failed)?;
+                    put(EventType::Closed, json!({ "result": "Нарушение не подтвердилось" }), by, s(6)).await.map_err(failed)?;
+                }
+                Path::Executed | Path::ExecutedNotAnswered => {
+                    put(EventType::PrescriptionIssued, issue(s(8)), by, held).await.map_err(failed)?;
+                    put(EventType::PrescriptionChecked, json!({ "fixed": true, "date": day_text(s(8)) }), by, s(8)).await.map_err(failed)?;
+                    if matches!(path, Path::Executed) {
+                        put(EventType::CitizenAnswered, answer("prescription_done", true), by, s(9)).await.map_err(failed)?;
+                        put(EventType::Closed, json!({ "result": "Нарушение устранено после проверки" }), by, s(9)).await.map_err(failed)?;
+                    }
+                }
+                Path::NotExecutedThenNew => {
+                    put(EventType::PrescriptionIssued, issue(s(8)), by, held).await.map_err(failed)?;
+                    put(EventType::PrescriptionChecked, json!({ "fixed": false, "date": day_text(s(8)), "note": "Работы не начаты" }), by, s(8)).await.map_err(failed)?;
+                    put(EventType::PrescriptionIssued, issue(t(4)), by, s(8)).await.map_err(failed)?;
+                    put(EventType::CitizenAnswered, answer("prescription_not_done", false), by, s(8)).await.map_err(failed)?;
+                }
+                Path::PrescriptionActive => {
+                    put(EventType::PrescriptionIssued, issue(t(1)), by, held).await.map_err(failed)?;
+                    put(EventType::CitizenAnswered, answer("prescription_issued", false), by, s(6)).await.map_err(failed)?;
+                }
+                Path::PrescriptionDue { deadline_days_ago, check_today } => {
+                    // срок вышел, проверка исполнения назначена заранее: на сегодня или на день срока
+                    let mut payload = issue(t(-deadline_days_ago));
+                    if check_today {
+                        payload["check_date"] = json!(day_text(today));
+                    }
+                    put(EventType::PrescriptionIssued, payload, by, held).await.map_err(failed)?;
+                    put(EventType::CitizenAnswered, answer("prescription_issued", false), by, plus_days(held, 1)).await.map_err(failed)?;
+                }
+                Path::AwaitingPrescription | Path::KnmWithoutResult { .. } => {}
+            }
+        }
+    }
+    recompute(db, app, Some(&ids), today).await.map_err(failed)?;
+    Ok(done)
 }

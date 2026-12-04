@@ -100,6 +100,30 @@ pub async fn load(State(app): State<AppState>) -> ApiResult<Json<LoadResponse>> 
     {
         *visits.entry(r.try_get("assignee")?).or_default() += r.try_get::<_, i64>("n")?;
     }
+    // за неделю: выданные предписания и итоги контрольных мероприятий (день итога — в `payload.date`)
+    let mut issued: HashMap<InspectorId, i64> = HashMap::new();
+    for r in db::rows(
+        &db,
+        "select inspector, count(*) n from prescriptions
+          where inspector is not null and not is_demo and issued_date > $1::date - 7 and issued_date <= $1 group by 1",
+        &[&today],
+    )
+    .await?
+    {
+        issued.insert(r.try_get("inspector")?, r.try_get("n")?);
+    }
+    let mut knm_done: HashMap<InspectorId, (i64, i64)> = HashMap::new();
+    for r in db::rows(
+        &db,
+        "select author, count(*) n, count(*) filter (where coalesce((payload->>'violation')::boolean, false)) as violations
+           from events where type = 'knm_done' and author is not null
+            and (payload->>'date')::date > $1::date - 7 and (payload->>'date')::date <= $1 group by 1",
+        &[&today],
+    )
+    .await?
+    {
+        knm_done.insert(r.try_get("author")?, (r.try_get("n")?, r.try_get("violations")?));
+    }
     let mut inspectors = Vec::with_capacity(rows.len());
     for r in &rows {
         let id: InspectorId = r.try_get("id")?;
@@ -115,6 +139,9 @@ pub async fn load(State(app): State<AppState>) -> ApiResult<Json<LoadResponse>> 
             districts: districts.remove(&id).unwrap_or_default(),
             prescriptions: prescriptions.get(&id).copied().unwrap_or(0),
             knm_7d: r.try_get("knm_7d")?,
+            issued_7d: issued.get(&id).copied().unwrap_or(0),
+            knm_done_7d: knm_done.get(&id).map_or(0, |d| d.0),
+            knm_violations_7d: knm_done.get(&id).map_or(0, |d| d.1),
         });
     }
     let avg = average(inspectors.iter().map(|i| i.open).sum(), inspectors.len());

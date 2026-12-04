@@ -35,7 +35,7 @@ fn queue_item_json() -> Value {
             {"code": "season", "text": "Сейчас сезон, когда эта проблема опаснее всего", "points": 10},
             {"code": "prescription", "text": "По дому действует предписание по такому же нарушению, срок до 07.12.2026", "points": 10}
         ],
-        "uk_status": "ждём ответ", "citizen_status": "нет ответа", "uk_due": "2026-11-19", "knm_date": null, "assignee": 11,
+        "uk_status": "ждём ответ", "citizen_status": "нет ответа", "uk_due": "2026-11-19", "knm_date": null, "chain": "нет", "assignee": 11,
         "uk": {"inn": "3900000001", "name": "ООО \"Дом Плюс\""},
         "brief": {"kind": "state", "text": "Запрос в УК отправлен 14.11 · ждём до 19.11"}
     })
@@ -49,7 +49,8 @@ fn queue_item_bare_json() -> Value {
         "score": -5, "severity": 0, "severity_label": "справочный вопрос", "days_left": -3, "reply_due": "2026-12-10",
         "inspect_due": "2026-12-05", "inspect_days_left": 18,
         "reasons": [{"code": "severity", "text": "Иное: справочный вопрос", "points": 15}, {"code": "manual", "text": "Приоритет изменён инспектором", "points": -20}],
-        "uk_status": "нет запроса", "citizen_status": "промежуточный ответ", "uk_due": null, "knm_date": "2026-11-25", "assignee": null,
+        "uk_status": "нет запроса", "citizen_status": "промежуточный ответ", "uk_due": null, "knm_date": "2026-11-25", "chain": "предписание действует", "prescription_number": "ПР-7-1",
+        "prescription_deadline": "2026-12-01", "prescription_check": "2026-12-02", "assignee": null,
         "uk": null, "brief": {"kind": "flag", "text": "Номер дома не указан"}
     })
 }
@@ -124,7 +125,7 @@ fn appeal_json() -> Value {
         "state": {"score": 120, "severity": 3, "severity_label": "авария или угроза жизни", "days_left": 2, "reply_due": "2026-11-19",
                   "inspect_due": "2026-10-25", "inspect_days_left": -23,
                   "reasons": [{"code": "severity", "text": "Нет отопления: авария или угроза жизни", "points": 60}],
-                  "uk_status": "ответа нет, срок вышел", "citizen_status": "нет ответа", "uk_due": "2026-11-16", "knm_date": null},
+                  "uk_status": "ответа нет, срок вышел", "citizen_status": "нет ответа", "uk_due": "2026-11-16", "knm_date": null, "chain": "нет"},
         "hints": [
             {"code": "house_knm_planned", "text": "По этому дому назначена проверка на 25.11 (обращение № 46567). Заявителю можно сообщить её дату.",
              "suggest": {"draft": "citizen_answer", "citizen_kind": "knm_planned"}},
@@ -195,14 +196,15 @@ fn enums_keep_wire_values() {
     check_enum!(TimelineKind, ["обращение", "действие", "дело", "предписание"]);
     check_enum!(EventType, ["uk_request_sent", "uk_letter_sent", "uk_answered", "citizen_answered", "knm_planned",
                             "priority_adjusted", "problem_changed", "assigned", "closed", "reopened", "omsu_request_sent", "answer_received",
-                            "handed_over"]);
+                            "handed_over", "knm_done", "prescription_issued", "prescription_checked"]);
+    check_enum!(ChainStatus, ["нет", "нарушений нет", "нужно предписание", "предписание действует", "устранено", "не исполнено"]);
     check_enum!(InboxPhase, ["new", "waiting", "answered", "overdue"]);
     check_enum!(EvidenceKind, ["photo", "act", "none"]);
     check_enum!(InboxParty, ["uk", "omsu"]);
     check_enum!(DraftKind, ["uk_request", "info_letter", "citizen_answer"]);
-    check_enum!(CitizenAnswerKind, ["uk_letter_sent", "knm_planned", "prescription_active"]);
+    check_enum!(CitizenAnswerKind, ["uk_letter_sent", "knm_planned", "prescription_active", "knm_no_violation", "prescription_issued", "prescription_done", "prescription_not_done"]);
     check_enum!(BriefKind, ["state", "flag", "reason"]);
-    check_enum!(NextStepCode, ["closed", "uk_answered", "knm_planned", "choose_uk", "citizen_answer", "uk_request"]);
+    check_enum!(NextStepCode, ["closed", "uk_answered", "knm_planned", "choose_uk", "citizen_answer", "uk_request", "knm_done", "prescription_issue", "prescription_check"]);
 }
 
 #[test]
@@ -261,7 +263,7 @@ fn meta() {
     assert_eq!(meta.today, date(2026, 11, 17));
     assert_eq!(meta.severity_labels[&Severity(2)], "нет услуги");
     assert_eq!(meta.event_types[&EventType::Reopened], "Обращение возвращено в работу");
-    assert_eq!(meta.citizen_answer_kinds.len(), 3);
+    assert_eq!(meta.citizen_answer_kinds.len(), 3); // в образце договора только три вида
     assert_eq!(meta.problem_types[1].norm_days, None);
 
     let map: MapSettings = assert_roundtrip(json!({"yandex_key": null, "start": {"lat": null, "lon": null}}));
@@ -599,9 +601,9 @@ fn load() {
         "today": "2026-11-17", "average_open": 23.4,
         "inspectors": [
             {"id": 1, "name": "Инспектор 1", "open": 21, "urgent": 8, "reply_soon": 7, "visits_7d": 7, "overloaded": false, "knm": 2,
-             "districts": ["Калининград"], "prescriptions": 4, "knm_7d": 1},
+             "districts": ["Калининград"], "prescriptions": 4, "knm_7d": 1, "issued_7d": 2, "knm_done_7d": 3, "knm_violations_7d": 2},
             {"id": 16, "name": "Инспектор 16", "open": 41, "urgent": 12, "reply_soon": 9, "visits_7d": 0, "overloaded": true, "knm": 0,
-             "districts": ["Зеленоградский", "Пионерский"], "prescriptions": 0, "knm_7d": 0}
+             "districts": ["Зеленоградский", "Пионерский"], "prescriptions": 0, "knm_7d": 0, "issued_7d": 0, "knm_done_7d": 0, "knm_violations_7d": 0}
         ]}));
     assert_eq!((response.average_open, response.inspectors[0].knm, response.inspectors[1].overloaded), (23.4, 2, true));
 
@@ -785,8 +787,13 @@ fn management_cabinet() {
         "appeals": [{"id": 7, "problem": "Нет отопления", "address": null, "severity": 3, "days_left": 2}], "appeals_total": 20,
         "prescriptions": [{"id": "ДЕМО-0001", "number": "ДЕМО-ЖК/2026-0001", "house_id": 5, "address": "ул. Земельная, д. 4А",
             "violation": "Отопление", "deadline": "2026-11-10", "check_date": "2026-11-17", "status": "действует", "demo": true}],
-        "knm": [{"appeal_id": 7, "date": "2026-11-20", "address": null, "problem": "Нет отопления"}]}));
+        "knm": [{"appeal_id": 7, "date": "2026-11-20", "address": null, "problem": "Нет отопления"}],
+        "issued_week": [{"id": "ПР-9-1", "number": "ПР-9-1", "house_id": 5, "address": "ул. Земельная, д. 4А", "violation": "Отопление",
+            "deadline": "2026-11-24", "check_date": "2026-11-24", "status": "действует", "demo": false, "appeal_id": 9, "issued": "2026-11-15"}],
+        "knm_results_week": [{"appeal_id": 9, "date": "2026-11-15", "violation": true, "address": null, "problem": "Нет отопления"}]}));
     assert_eq!(detail.knm[0].date, date(2026, 11, 20));
+    assert_eq!(detail.issued_week[0].appeal_id, Some(9));
+    assert!(detail.knm_results_week[0].violation);
 }
 
 #[test]

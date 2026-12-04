@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
-use crate::common::{AppealId, CitizenStatus, HouseId, InspectorId, ProblemRef, Reason, Severity, UkStatus};
+use crate::common::{AppealId, ChainStatus, CitizenStatus, HouseId, InspectorId, ProblemRef, Reason, Severity, UkStatus};
 use crate::draft::{CitizenAnswerKind, DraftKind};
 use crate::events::AppealEvent;
 use crate::house::{HouseSummary, TimelineItem};
@@ -115,8 +115,20 @@ pub struct AppealState {
     pub citizen_status: CitizenStatus,
     /// До какого дня ждём ответ УК.
     pub uk_due: Option<NaiveDate>,
-    /// Дата назначенного контрольного мероприятия.
+    /// Дата назначенного контрольного мероприятия; после отмеченного итога — `null`.
     pub knm_date: Option<NaiveDate>,
+    /// Цепочка «КНМ → предписание → проверка»: где обращение сейчас.
+    #[serde(default)]
+    pub chain: ChainStatus,
+    /// Номер действующего предписания.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prescription_number: Option<String>,
+    /// Срок исполнения действующего предписания.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prescription_deadline: Option<NaiveDate>,
+    /// День проверки исполнения действующего предписания.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prescription_check: Option<NaiveDate>,
 }
 
 /// Подсказка инспектору.
@@ -195,6 +207,12 @@ wire_enum! {
         CitizenAnswer = "citizen_answer",
         /// Запросить управляющую компанию.
         UkRequest = "uk_request",
+        /// Отметить итог контрольного мероприятия: нарушение есть или нет.
+        KnmDone = "knm_done",
+        /// Выдать предписание со сроком.
+        PrescriptionIssue = "prescription_issue",
+        /// Проверить исполнение предписания и отметить итог.
+        PrescriptionCheck = "prescription_check",
     }
 }
 

@@ -118,6 +118,9 @@ pub struct Prescription {
     pub status: String,
     /// Демонстрационные данные.
     pub is_demo: bool,
+    /// Обращение, из которого выдано предписание; у демонстрационных — `null`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appeal_id: Option<AppealId>,
 }
 
 wire_enum! {

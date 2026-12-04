@@ -9,6 +9,7 @@ use chrono::NaiveDate;
 use deadpool_postgres::GenericClient;
 use inspector_domain::priority::{Prescription, ScoreContext, score};
 use inspector_domain::text::strip;
+use inspector_dto::ChainStatus;
 use serde_json::Value;
 
 use crate::app::{ACTIVE_PRESCRIPTION, App};
@@ -62,28 +63,64 @@ fn manual_delta(value: Option<&Value>) -> i64 {
     }
 }
 
-struct Event {
+pub struct Event {
     kind: String,
     payload: Value,
     due_date: Option<NaiveDate>,
 }
 
 /// Статусы обращения: то, что получается из журнала действий.
-struct Tracks {
-    uk_status: &'static str,
-    uk_due: Option<NaiveDate>,
-    citizen_status: &'static str,
-    knm_date: Option<NaiveDate>,
+pub struct Tracks {
+    pub uk_status: &'static str,
+    pub uk_due: Option<NaiveDate>,
+    pub citizen_status: &'static str,
+    /// Назначенное и ещё не проведённое контрольное мероприятие.
+    pub knm_date: Option<NaiveDate>,
     manual: i64,
+    /// Третья дорожка: итог КНМ, предписание, проверка исполнения.
+    pub chain: ChainStatus,
+    /// Номер последнего предписания цепочки.
+    pub presc_number: Option<String>,
+    /// Срок исполнения и день проверки действующего предписания.
+    pub presc_deadline: Option<NaiveDate>,
+    pub presc_check: Option<NaiveDate>,
 }
 
-fn tracks(events: &[Event], today: NaiveDate) -> Tracks {
+/// Журнал действий обращения от старых к новым.
+pub async fn journal(db: &impl GenericClient, appeal_id: i64) -> ApiResult<Vec<Event>> {
+    db::rows(
+        db,
+        "select type, payload, due_date from events where appeal_id = $1 order by id",
+        &[&appeal_id],
+    )
+    .await?
+    .iter()
+    .map(|r| {
+        Ok(Event {
+            kind: r.try_get("type")?,
+            payload: r.try_get("payload")?,
+            due_date: r.try_get("due_date")?,
+        })
+    })
+    .collect()
+}
+
+/// Свёрнутое состояние одного обращения по его журналу: то же, что запишет пересчёт.
+pub async fn appeal_tracks(db: &impl GenericClient, appeal_id: i64, today: NaiveDate) -> ApiResult<Tracks> {
+    Ok(tracks(&journal(db, appeal_id).await?, today))
+}
+
+pub fn tracks(events: &[Event], today: NaiveDate) -> Tracks {
     let mut t = Tracks {
         uk_status: "нет запроса",
         uk_due: None,
         citizen_status: "нет ответа",
         knm_date: None,
         manual: 0,
+        chain: ChainStatus::NoChain,
+        presc_number: None,
+        presc_deadline: None,
+        presc_check: None,
     };
     for e in events {
         let p = &e.payload;
@@ -108,7 +145,36 @@ fn tracks(events: &[Event], today: NaiveDate) -> Tracks {
                     "промежуточный ответ"
                 };
             }
-            "knm_planned" => t.knm_date = iso_date(p.get("date")),
+            "knm_planned" => {
+                t.knm_date = iso_date(p.get("date"));
+                // новое мероприятие после закрытой цепочки начинает следующую; цепочку с предписанием оно не трогает
+                if matches!(t.chain, ChainStatus::NoViolation | ChainStatus::Fixed) {
+                    t.chain = ChainStatus::NoChain;
+                    t.presc_number = None;
+                }
+            }
+            "knm_done" => {
+                t.knm_date = None;
+                // итог сверх идущей цепочки (предписание уже выдано или ждёт выдачи) её не меняет
+                if matches!(t.chain, ChainStatus::NoChain | ChainStatus::NoViolation | ChainStatus::Fixed) {
+                    t.chain = if truthy(p.get("violation")) {
+                        ChainStatus::NeedPrescription
+                    } else {
+                        ChainStatus::NoViolation
+                    };
+                    t.presc_number = None;
+                }
+            }
+            "prescription_issued" => {
+                t.chain = ChainStatus::Active;
+                t.presc_number = p.get("number").and_then(Value::as_str).map(str::to_string);
+                t.presc_deadline = iso_date(p.get("deadline"));
+                t.presc_check = iso_date(p.get("check_date")).or(t.presc_deadline);
+            }
+            "prescription_checked" => {
+                t.chain = if truthy(p.get("fixed")) { ChainStatus::Fixed } else { ChainStatus::NotFixed };
+                (t.presc_deadline, t.presc_check) = (None, None);
+            }
             "priority_adjusted" => t.manual += manual_delta(p.get("delta")),
             _ => {}
         }
@@ -119,8 +185,8 @@ fn tracks(events: &[Event], today: NaiveDate) -> Tracks {
     t
 }
 
-/// Действующее предписание дома: вид нарушения и срок.
-type HousePrescription = (Option<String>, Option<NaiveDate>);
+/// Действующее предписание дома: вид нарушения, срок и обращение, из которого оно выдано.
+type HousePrescription = (Option<String>, Option<NaiveDate>, Option<i64>);
 
 /// Пересчитывает состояние обращений `appeal_ids`, а без них — всех открытых. Возвращает, сколько пересчитано.
 pub async fn recompute(
@@ -174,11 +240,11 @@ pub async fn recompute(
     {
         repeat.insert(r.try_get("id")?);
     }
-    // предписания дома от ближайшего срока: (вид нарушения, срок)
+    // предписания дома от ближайшего срока: (вид нарушения, срок, обращение, из которого выдано)
     let mut prescriptions: HashMap<i64, Vec<HousePrescription>> = HashMap::new();
     for r in db::rows(
         db,
-        "select house_id, violation_type, deadline_date from prescriptions where house_id = any($1) and status = any($2) order by deadline_date",
+        "select house_id, violation_type, deadline_date, appeal_id from prescriptions where house_id = any($1) and status = any($2) order by deadline_date",
         &[&house_ids, &ACTIVE_PRESCRIPTION.as_slice()],
     )
     .await?
@@ -186,7 +252,7 @@ pub async fn recompute(
         prescriptions
             .entry(r.try_get("house_id")?)
             .or_default()
-            .push((r.try_get("violation_type")?, r.try_get("deadline_date")?));
+            .push((r.try_get("violation_type")?, r.try_get("deadline_date")?, r.try_get("appeal_id")?));
     }
     let mut events: HashMap<i64, Vec<Event>> = HashMap::new();
     for r in db::rows(
@@ -219,17 +285,23 @@ pub async fn recompute(
         Vec::with_capacity(n),
         Vec::with_capacity(n),
     );
+    let mut chains: Vec<&str> = Vec::with_capacity(n);
+    let mut presc_numbers: Vec<Option<String>> = Vec::with_capacity(n);
+    let (mut presc_deadlines, mut presc_checks) = (Vec::with_capacity(n), Vec::with_capacity(n));
     for (r, id) in rows.iter().zip(&ids) {
         let subsubject: Option<String> = r.try_get("subsubject")?;
         let code: Option<String> = r.try_get("problem_code")?;
         let house_id: Option<i64> = r.try_get("house_id")?;
         let t = tracks(events.get(id).map_or(&[], Vec::as_slice), today);
-        // предписание по такому же нарушению важнее; иначе — с ближайшим сроком
+        // предписание по такому же нарушению важнее; иначе — с ближайшим сроком. Своё предписание обращения
+        // (выданное из него самого) приоритет не поднимает: по нему инспектор уже работает
         let prescription = house_id
             .and_then(|h| prescriptions.get(&h))
             .and_then(|list| {
-                let same = list.iter().find(|(violation, _)| *violation == subsubject);
-                let (_, deadline) = same.or(list.first())?;
+                let others: Vec<&HousePrescription> =
+                    list.iter().filter(|(_, _, from)| *from != Some(*id)).collect();
+                let same = others.iter().find(|(violation, _, _)| *violation == subsubject);
+                let (_, deadline, _) = *same.or(others.first())?;
                 Some(Prescription {
                     same: same.is_some(),
                     deadline: (*deadline)?,
@@ -250,7 +322,8 @@ pub async fn recompute(
             prescription,
             // проверка назначена — срок инспектора выполнен и приоритет не поднимает; у обращения на этапе
             // администратора срока проверки инспектору нет, пока его не передали
-            inspection_planned: t.knm_date.is_some() || r.try_get::<_, &str>("stage")? == "admin",
+            // проверка назначена или уже проведена (цепочка началась): срок «организовать проверку» выполнен
+            inspection_planned: t.knm_date.is_some() || t.chain != ChainStatus::NoChain || r.try_get::<_, &str>("stage")? == "admin",
             uk_rating: r.try_get("rating_score")?,
             manual: t.manual.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
         };
@@ -264,20 +337,31 @@ pub async fn recompute(
         uk_dues.push(t.uk_due);
         knm_dates.push(t.knm_date);
         inspect_dues.push(s.inspect_due);
+        chains.push(t.chain.as_str());
+        presc_numbers.push(t.presc_number);
+        presc_deadlines.push(t.presc_deadline);
+        presc_checks.push(t.presc_check);
     }
     // одна команда на все строки; порядок строк тот же, в каком их отдал первый запрос
     db::exec(
         db,
-        "insert into appeal_state (appeal_id, as_of, score, severity, days_left, reasons, uk_status, citizen_status, uk_due, knm_date, inspect_due)
-           select t.appeal_id, $2::date, t.score, t.severity, t.days_left, t.reasons, t.uk_status, t.citizen_status, t.uk_due, t.knm_date, t.inspect_due
-           from unnest($1::bigint[], $3::int[], $4::int[], $5::int[], $6::jsonb[], $7::text[], $8::text[], $9::date[], $10::date[], $11::date[])
-                with ordinality as t (appeal_id, score, severity, days_left, reasons, uk_status, citizen_status, uk_due, knm_date, inspect_due, n)
+        "insert into appeal_state (appeal_id, as_of, score, severity, days_left, reasons, uk_status, citizen_status, uk_due, knm_date, inspect_due,
+                                   chain_status, presc_number, presc_deadline, presc_check)
+           select t.appeal_id, $2::date, t.score, t.severity, t.days_left, t.reasons, t.uk_status, t.citizen_status, t.uk_due, t.knm_date, t.inspect_due,
+                  t.chain_status, t.presc_number, t.presc_deadline, t.presc_check
+           from unnest($1::bigint[], $3::int[], $4::int[], $5::int[], $6::jsonb[], $7::text[], $8::text[], $9::date[], $10::date[], $11::date[],
+                       $12::text[], $13::text[], $14::date[], $15::date[])
+                with ordinality as t (appeal_id, score, severity, days_left, reasons, uk_status, citizen_status, uk_due, knm_date, inspect_due,
+                                      chain_status, presc_number, presc_deadline, presc_check, n)
            order by t.n
            on conflict (appeal_id) do update set as_of = excluded.as_of, score = excluded.score, severity = excluded.severity,
              days_left = excluded.days_left, reasons = excluded.reasons, uk_status = excluded.uk_status,
              citizen_status = excluded.citizen_status, uk_due = excluded.uk_due, knm_date = excluded.knm_date,
-             inspect_due = excluded.inspect_due",
-        &[&ids, &today, &scores, &severities, &days_left, &reasons, &uk_statuses, &citizen_statuses, &uk_dues, &knm_dates, &inspect_dues],
+             inspect_due = excluded.inspect_due,
+             chain_status = excluded.chain_status, presc_number = excluded.presc_number,
+             presc_deadline = excluded.presc_deadline, presc_check = excluded.presc_check",
+        &[&ids, &today, &scores, &severities, &days_left, &reasons, &uk_statuses, &citizen_statuses, &uk_dues, &knm_dates, &inspect_dues,
+          &chains, &presc_numbers, &presc_deadlines, &presc_checks],
     )
     .await?;
     Ok(n as i64)
@@ -356,6 +440,52 @@ mod tests {
             (t.uk_status, t.citizen_status),
             ("устранено", "итоговый ответ")
         );
+    }
+
+    #[test]
+    fn chain_follows_the_journal() {
+        let today = day("2026-11-17");
+        let t = tracks(&[], today);
+        assert_eq!((t.chain, t.presc_number.as_deref()), (ChainStatus::NoChain, None));
+
+        // назначено → проведено, нарушения нет
+        let mut log = vec![event("knm_planned", json!({"date": "2026-11-10"}), Some("2026-11-10"))];
+        let t = tracks(&log, today);
+        assert_eq!((t.chain, t.knm_date), (ChainStatus::NoChain, Some(day("2026-11-10"))));
+        log.push(event("knm_done", json!({"violation": false}), None));
+        let t = tracks(&log, today);
+        assert_eq!((t.chain, t.knm_date), (ChainStatus::NoViolation, None));
+
+        // новое мероприятие начинает следующую цепочку
+        log.push(event("knm_planned", json!({"date": "2026-11-12"}), Some("2026-11-12")));
+        let t = tracks(&log, today);
+        assert_eq!((t.chain, t.knm_date), (ChainStatus::NoChain, Some(day("2026-11-12"))));
+
+        // нарушение → предписание → не исполнено → новое → исполнено
+        log.push(event("knm_done", json!({"violation": true}), None));
+        assert_eq!(tracks(&log, today).chain, ChainStatus::NeedPrescription);
+        log.push(event(
+            "prescription_issued",
+            json!({"number": "ПР-1-1", "deadline": "2026-11-20", "check_date": "2026-11-21"}),
+            Some("2026-11-21"),
+        ));
+        let t = tracks(&log, today);
+        assert_eq!(
+            (t.chain, t.presc_number.as_deref(), t.presc_deadline, t.presc_check),
+            (ChainStatus::Active, Some("ПР-1-1"), Some(day("2026-11-20")), Some(day("2026-11-21")))
+        );
+        // итог сверх идущей цепочки её не ломает
+        log.push(event("knm_done", json!({"violation": false}), None));
+        assert_eq!(tracks(&log, today).chain, ChainStatus::Active);
+        log.push(event("prescription_checked", json!({"fixed": false}), None));
+        let t = tracks(&log, today);
+        assert_eq!((t.chain, t.presc_deadline, t.presc_number.as_deref()), (ChainStatus::NotFixed, None, Some("ПР-1-1")));
+        // без даты проверки она равна сроку
+        log.push(event("prescription_issued", json!({"number": "ПР-1-2", "deadline": "2026-12-01"}), None));
+        let t = tracks(&log, today);
+        assert_eq!((t.chain, t.presc_check), (ChainStatus::Active, Some(day("2026-12-01"))));
+        log.push(event("prescription_checked", json!({"fixed": true}), None));
+        assert_eq!(tracks(&log, today).chain, ChainStatus::Fixed);
     }
 
     #[test]

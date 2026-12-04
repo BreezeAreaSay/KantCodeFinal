@@ -46,7 +46,7 @@ fn fill_counts(counts: Option<&mut Value>) -> usize {
 }
 
 fn fill_queue_item(item: &mut Value) -> usize {
-    fill(item, "brief", json!({"kind": "reason", "text": ""}))
+    fill(item, "brief", json!({"kind": "reason", "text": ""})) + fill(item, "chain", json!("нет"))
 }
 
 /// Дополняет образец прежнего сервера обязательными полями второй версии. Возвращает, сколько ключей добавлено.

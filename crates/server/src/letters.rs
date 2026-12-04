@@ -4,13 +4,14 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use inspector_domain::letters::{self, BatchItem, CitizenKind, Letter, LetterKind, Uk};
-use inspector_dto::{AppealDetail, BatchDraftBody, CitizenAnswerDraft, CitizenAnswerKind, Draft, DraftKind, LetterDraft};
+use inspector_dto::{AppealDetail, BatchDraftBody, CitizenAnswerDraft, CitizenAnswerKind, Draft, DraftKind, EventType, LetterDraft};
 
 use crate::app::AppState;
 use crate::appeal::{appeal_detail, earliest_knm};
 use crate::db;
 use crate::error::{ApiError, ApiResult};
 use crate::params::{Body, path_int};
+use crate::recompute::iso_date;
 
 /// Что пришло в теле: виды письма остаются строками, пока не найдено обращение, — у неизвестного вида код 400,
 /// но обращения с таким номером может и не быть, а это 404.
@@ -152,16 +153,47 @@ pub async fn draft(
                 .as_ref()
                 .and_then(|s| s.knm_date)
                 .or_else(|| earliest_knm(&d.related_open).and_then(|o| o.knm_date));
+            // шаги цепочки «КНМ → предписание → проверка»: даты берутся из журнала этого обращения
+            let logged = |kind: EventType, key: &str| {
+                d.events
+                    .iter()
+                    .rev()
+                    .find(|e| e.r#type == kind)
+                    .and_then(|e| iso_date(e.payload.get(key)))
+            };
+            let (knm, deadline) = match citizen_kind {
+                CitizenAnswerKind::KnmNoViolation => (logged(EventType::KnmDone, "date"), None),
+                CitizenAnswerKind::PrescriptionIssued => (
+                    logged(EventType::KnmDone, "date"),
+                    logged(EventType::PrescriptionIssued, "deadline"),
+                ),
+                CitizenAnswerKind::PrescriptionDone => (logged(EventType::PrescriptionChecked, "date"), None),
+                CitizenAnswerKind::PrescriptionNotDone => (
+                    logged(EventType::PrescriptionChecked, "date"),
+                    // новое предписание уже выдано — его срок; иначе срока в ответе пока нет
+                    d.events
+                        .iter()
+                        .rev()
+                        .take_while(|e| e.r#type != EventType::PrescriptionChecked)
+                        .find(|e| e.r#type == EventType::PrescriptionIssued)
+                        .and_then(|e| iso_date(e.payload.get("deadline"))),
+                ),
+                _ => (knm, prescription.map(|p| p.deadline_date)),
+            };
             let answer = letters::citizen_answer(
                 match citizen_kind {
                     CitizenAnswerKind::UkLetterSent => CitizenKind::UkLetterSent,
                     CitizenAnswerKind::KnmPlanned => CitizenKind::KnmPlanned,
                     CitizenAnswerKind::PrescriptionActive => CitizenKind::PrescriptionActive,
+                    CitizenAnswerKind::KnmNoViolation => CitizenKind::KnmNoViolation,
+                    CitizenAnswerKind::PrescriptionIssued => CitizenKind::PrescriptionIssued,
+                    CitizenAnswerKind::PrescriptionDone => CitizenKind::PrescriptionDone,
+                    CitizenAnswerKind::PrescriptionNotDone => CitizenKind::PrescriptionNotDone,
                 },
                 address,
                 uk.as_ref().and_then(|uk| uk.name.as_deref()).unwrap_or(""),
                 knm,
-                prescription.map(|p| p.deadline_date),
+                deadline,
             );
             Draft::CitizenAnswer(CitizenAnswerDraft {
                 kind: citizen_kind,

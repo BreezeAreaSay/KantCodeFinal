@@ -19,10 +19,12 @@ enum InspectChip {
     Planned(NaiveDate),
 }
 
-fn inspect_chip(state: &dto::AppealState) -> InspectChip {
+/// `None` — проверка уже проведена (цепочка предписания началась): срок организовать её выполнен, плашки нет.
+fn inspect_chip(state: &dto::AppealState) -> Option<InspectChip> {
     match state.knm_date {
-        Some(date) => InspectChip::Planned(date),
-        None => InspectChip::Due(state.inspect_due, i64::from(state.inspect_days_left)),
+        Some(date) => Some(InspectChip::Planned(date)),
+        None if state.chain != dto::ChainStatus::NoChain => None,
+        None => Some(InspectChip::Due(state.inspect_due, i64::from(state.inspect_days_left))),
     }
 }
 
@@ -41,7 +43,7 @@ pub(crate) fn Head(appeal: Appeal) -> impl IntoView {
     let due = a.state.as_ref().filter(|s| a.is_open && s.citizen_status != CitizenStatus::Final).map(|s| (s.reply_due, i64::from(s.days_left)));
     // срок инспектора виден, пока обращение открыто: до назначения — когда организовать проверку, после — её дата
     // у обращения на этапе администратора срока проверки инспектору нет
-    let inspect = a.state.as_ref().filter(|_| a.is_open && a.stage == dto::AppealStage::Inspector).map(inspect_chip);
+    let inspect = a.state.as_ref().filter(|_| a.is_open && a.stage == dto::AppealStage::Inspector).and_then(inspect_chip);
     let address = a.address.as_deref().map(format::address_short).filter(|s| !s.is_empty());
     let here = routes::here();
     let place = match (&a.house, address) {
@@ -120,15 +122,21 @@ pub(crate) fn main_action(code: NextStepCode) -> (&'static str, &'static str, Ta
         NextStepCode::CitizenAnswer => ("mail", "Открыть ответ", Target::Letter(LetterRequest::citizen_answer(None))),
         NextStepCode::ChooseUk => ("search", "Выбрать компанию", Target::Letter(LetterRequest::choose_company())),
         NextStepCode::Closed => ("circle-check", "Закрыть обращение", Target::Action(ActionKind::Close)),
+        NextStepCode::KnmDone => ("flag", "Отметить итог", Target::Action(ActionKind::KnmDone)),
+        NextStepCode::PrescriptionIssue => ("file-text", "Выдать предписание", Target::Action(ActionKind::Prescription)),
+        NextStepCode::PrescriptionCheck => ("check", "Отметить итог проверки", Target::Action(ActionKind::PrescriptionCheck)),
     }
 }
 
 /// Меню «Другое действие»: `None` — черта между группами.
-const MENU: [Option<(&str, &str, Target)>; 11] = [
+const MENU: [Option<(&str, &str, Target)>; 14] = [
     Some(("mail", "Запрос в УК", Target::Letter(LetterRequest::uk_request()))),
     Some(("file-text", "Информационное письмо", Target::Letter(LetterRequest::info_letter()))),
     Some(("check", "Отметить ответ УК", Target::Action(ActionKind::UkAnswered))),
     Some(("calendar", "Назначить проверку", Target::Action(ActionKind::Knm))),
+    Some(("flag", "Итог проверки", Target::Action(ActionKind::KnmDone))),
+    Some(("file-text", "Выдать предписание", Target::Action(ActionKind::Prescription))),
+    Some(("check", "Итог проверки исполнения", Target::Action(ActionKind::PrescriptionCheck))),
     Some(("message-square-text", "Ответ заявителю", Target::Letter(LetterRequest::citizen_answer(None)))),
     None,
     Some(("flag", "Изменить приоритет", Target::Action(ActionKind::Priority))),
@@ -345,7 +353,7 @@ mod tests {
     /// Пока проверка не назначена, в шапке срок её организации; назначена — её дата.
     #[test]
     fn inspect_chip_follows_the_planned_inspection() {
-        assert_eq!(inspect_chip(&state(None)), InspectChip::Due(day(2026, 11, 19), 4));
-        assert_eq!(inspect_chip(&state(Some("2026-11-27"))), InspectChip::Planned(day(2026, 11, 27)));
+        assert_eq!(inspect_chip(&state(None)), Some(InspectChip::Due(day(2026, 11, 19), 4)));
+        assert_eq!(inspect_chip(&state(Some("2026-11-27"))), Some(InspectChip::Planned(day(2026, 11, 27))));
     }
 }

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use chrono::NaiveDate;
 use deadpool_postgres::GenericClient;
-use inspector_domain::steps::{self, Related, StepState};
+use inspector_domain::steps::{self, Chain, Related, StepState};
 use inspector_dto::{
     AppealId, Batch, DeadlineItem, HotHouse, HotPoint, HouseId, InspectorId, MapPoint, PlanItem,
     QueueItem, Since, WeekDay, WeekResult,
@@ -56,7 +56,9 @@ fn is_today(code: &str, item: &QueueItem, today: NaiveDate) -> bool {
     match code {
         // ждём ответ УК: дело появляется, когда срок ответа подошёл
         "uk_answered" => item.uk_due.is_some_and(|d| d <= today),
-        "knm_planned" | "closed" => true,
+        "knm_planned" | "closed" | "knm_done" | "prescription_issue" => true,
+        // проверку исполнения ставят в план, когда подошёл её день; раньше она видна в сроках и выездах
+        "prescription_check" => item.prescription_check.is_some_and(|d| d <= today),
         _ => item.severity.0 >= 3 || item.days_left <= 2,
     }
 }
@@ -68,6 +70,9 @@ fn done_title(kind: &str) -> &'static str {
         "uk_answered" => "Ответ УК отмечен",
         "citizen_answered" => "Ответ заявителю отправлен",
         "knm_planned" => "Проверка назначена",
+        "knm_done" => "Итог проверки отмечен",
+        "prescription_issued" => "Предписание выдано",
+        "prescription_checked" => "Исполнение предписания проверено",
         _ => "Обращение закрыто",
     }
 }
@@ -106,7 +111,7 @@ pub async fn extra(
         "select e.type, e.appeal_id, a.address, a.problem_code, coalesce(s.severity, 0) as severity
            from events e join appeals a on a.id = e.appeal_id left join appeal_state s on s.appeal_id = a.id
           where e.author = $1 and e.event_date = $2
-            and e.type in ('uk_request_sent', 'uk_letter_sent', 'uk_answered', 'citizen_answered', 'knm_planned', 'closed')
+            and e.type in ('uk_request_sent', 'uk_letter_sent', 'uk_answered', 'citizen_answered', 'knm_planned', 'knm_done', 'prescription_issued', 'prescription_checked', 'closed')
           order by e.id",
         &[&assignee, &today],
     )
@@ -150,17 +155,34 @@ pub async fn extra(
                     .collect()
             })
             .unwrap_or_default();
-        let step = steps::next_step(
-            &StepState {
-                uk_status: item.uk_status.as_str(),
-                citizen_status: item.citizen_status.as_str(),
-                uk_due: item.uk_due,
-                knm_date: item.knm_date,
-            },
-            item.uk.as_ref().map(|u| u.name.as_str()),
-            &rel,
-            item.reply_due,
-        );
+        let by_chain = (item.citizen_status.as_str() != "итоговый ответ")
+            .then(|| {
+                steps::chain_step(
+                    &Chain {
+                        status: item.chain.as_str(),
+                        number: item.prescription_number.as_deref(),
+                        deadline: item.prescription_deadline,
+                        check: item.prescription_check,
+                    },
+                    item.knm_date,
+                    today,
+                    item.reply_due,
+                )
+            })
+            .flatten();
+        let step = by_chain.unwrap_or_else(|| {
+            steps::next_step(
+                &StepState {
+                    uk_status: item.uk_status.as_str(),
+                    citizen_status: item.citizen_status.as_str(),
+                    uk_due: item.uk_due,
+                    knm_date: item.knm_date,
+                },
+                item.uk.as_ref().map(|u| u.name.as_str()),
+                &rel,
+                item.reply_due,
+            )
+        });
         if !is_today(&step.code, item, today) || open.len() >= PLAN_MAX {
             rest += 1;
             continue;

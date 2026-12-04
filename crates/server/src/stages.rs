@@ -25,6 +25,8 @@ const KEEP_EVERY: usize = 5;
 /// Создаёт столбец этапа, если базу загружали прежней версией: уже лежащие обращения остаются у инспекторов.
 pub async fn ensure_column(db: &impl GenericClient) -> ApiResult<()> {
     db.batch_execute(include_str!("../../../db/stages.sql")).await?;
+    // столбцы цепочки «КНМ → предписание → проверка» нужны тем же базам, что загружены раньше
+    db.batch_execute(include_str!("../../../db/chain.sql")).await?;
     Ok(())
 }
 
@@ -96,7 +98,7 @@ pub async fn distribute(db: &impl GenericClient, app: &App, force: bool) -> ApiR
         "select a.id, a.assignee, coalesce(s.score, 0) as score,
                 (s.knm_date is not null
                  or exists (select 1 from events e where e.appeal_id = a.id and e.author is not null
-                               and e.type in ('uk_request_sent', 'uk_letter_sent', 'uk_answered', 'citizen_answered', 'knm_planned', 'reopened'))
+                               and e.type in ('uk_request_sent', 'uk_letter_sent', 'uk_answered', 'citizen_answered', 'knm_planned', 'knm_done', 'prescription_issued', 'prescription_checked', 'reopened'))
                  or exists (select 1 from events e where e.appeal_id = a.id and e.type = 'handed_over')
                  or exists (select 1 from prescriptions p where p.house_id = a.house_id and p.status = any($1))) as acted
            from appeals a left join appeal_state s on s.appeal_id = a.id

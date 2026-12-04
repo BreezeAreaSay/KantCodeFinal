@@ -219,10 +219,14 @@ pub fn info_letter(problem: &Problem, address: &str, uk: Option<&Uk>, about: &st
 }
 
 /// Виды ответа заявителю и их названия, в порядке показа.
-pub const CITIZEN_KINDS: [(&str, &str); 3] = [
+pub const CITIZEN_KINDS: [(&str, &str); 7] = [
     ("uk_letter_sent", "В управляющую компанию направлено письмо"),
     ("knm_planned", "Назначено контрольное мероприятие"),
     ("prescription_active", "По дому действует предписание"),
+    ("knm_no_violation", "Нарушений не выявлено"),
+    ("prescription_issued", "Выявлено нарушение, выдано предписание"),
+    ("prescription_done", "Предписание исполнено, нарушение устранено"),
+    ("prescription_not_done", "Предписание не исполнено, выдано новое"),
 ];
 
 /// [`CITIZEN_KINDS`] для ответа API: объект JSON «код -> название» с тем же порядком ключей, что в Python.
@@ -239,20 +243,28 @@ impl Serialize for CitizenKinds {
     }
 }
 
-/// Вид ответа заявителю: три случая, которые назвали эксперты.
+/// Вид ответа заявителю: три случая, которые назвали эксперты, и четыре шага цепочки «КНМ → предписание → проверка».
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CitizenKind {
     UkLetterSent,
     KnmPlanned,
     PrescriptionActive,
+    KnmNoViolation,
+    PrescriptionIssued,
+    PrescriptionDone,
+    PrescriptionNotDone,
 }
 
 impl CitizenKind {
-    pub const ALL: [CitizenKind; 3] = [
+    pub const ALL: [CitizenKind; 7] = [
         CitizenKind::UkLetterSent,
         CitizenKind::KnmPlanned,
         CitizenKind::PrescriptionActive,
+        CitizenKind::KnmNoViolation,
+        CitizenKind::PrescriptionIssued,
+        CitizenKind::PrescriptionDone,
+        CitizenKind::PrescriptionNotDone,
     ];
 
     /// Код вида, как в API: `uk_letter_sent`, `knm_planned`, `prescription_active`.
@@ -303,8 +315,11 @@ pub struct CitizenAnswer {
     pub body: String,
 }
 
-/// Ответ заявителю для трёх случаев, которые назвали эксперты. Это подстановка дат в текст, а не сочинение ответа.
+/// Ответ заявителю для случаев, которые назвали эксперты, и для шагов цепочки «КНМ → предписание → проверка».
+/// Это подстановка дат в текст, а не сочинение ответа.
 /// Вид из строки запроса: `kind.parse::<CitizenKind>()`. Пустое `uk_name` — компания в тексте не называется.
+/// `knm_date`: у `KnmPlanned` — день назначенной проверки, у шагов цепочки — день проведённой (проверки исполнения
+/// у `PrescriptionDone` и `PrescriptionNotDone`). `prescription_deadline` — срок исполнения предписания.
 pub fn citizen_answer(
     kind: CitizenKind,
     address: &str,
@@ -341,6 +356,51 @@ pub fn citizen_answer(
             format!(
                 "По указанному в обращении нарушению в многоквартирном доме по адресу: {address} управляющей организации{who} \
                  ранее выдано предписание{until}. После истечения срока Министерством будет проведена проверка его исполнения."
+            )
+        }
+        CitizenKind::KnmNoViolation => {
+            let held = knm_date
+                .map(|d| format!(", проведённого {}", fmt_date(d)))
+                .unwrap_or_default();
+            format!(
+                "По результатам контрольного (надзорного) мероприятия{held}, в отношении управляющей организации{who} по изложенным \
+                 в обращении фактам нарушений обязательных требований в многоквартирном доме по адресу: {address} не выявлено."
+            )
+        }
+        CitizenKind::PrescriptionIssued => {
+            let held = knm_date
+                .map(|d| format!(", проведённого {}", fmt_date(d)))
+                .unwrap_or_default();
+            let until = prescription_deadline
+                .map(|d| format!("до {}", fmt_date(d)))
+                .unwrap_or_else(|| "согласно предписанию".to_string());
+            format!(
+                "По результатам контрольного (надзорного) мероприятия{held}, в многоквартирном доме по адресу: {address} выявлено \
+                 нарушение обязательных требований. Управляющей организации{who} выдано предписание об устранении нарушения со сроком \
+                 исполнения {until}. После истечения срока Министерством будет проведена проверка его исполнения, о результатах Вам \
+                 будет сообщено."
+            )
+        }
+        CitizenKind::PrescriptionDone => {
+            let held = knm_date
+                .map(|d| format!(" {}", fmt_date(d)))
+                .unwrap_or_default();
+            format!(
+                "Министерством{held} проведена проверка исполнения предписания, выданного управляющей организации{who} по нарушению \
+                 в многоквартирном доме по адресу: {address}. Предписание исполнено, нарушение устранено."
+            )
+        }
+        CitizenKind::PrescriptionNotDone => {
+            let held = knm_date
+                .map(|d| format!(" {}", fmt_date(d)))
+                .unwrap_or_default();
+            let until = prescription_deadline
+                .map(|d| format!("до {}", fmt_date(d)))
+                .unwrap_or_else(|| "согласно предписанию".to_string());
+            format!(
+                "Министерством{held} проведена проверка исполнения предписания, выданного управляющей организации{who} по нарушению \
+                 в многоквартирном доме по адресу: {address}. Предписание не исполнено, управляющей организации выдано новое \
+                 предписание со сроком исполнения {until}. О результатах проверки его исполнения Вам будет сообщено."
             )
         }
     };

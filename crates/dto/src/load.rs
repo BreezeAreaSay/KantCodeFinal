@@ -30,6 +30,15 @@ pub struct InspectorLoad {
     pub prescriptions: i64,
     /// Контрольных мероприятий на ближайшие 7 дней, включая сегодня.
     pub knm_7d: i64,
+    /// Предписаний, выданных за последние 7 дней.
+    #[serde(default)]
+    pub issued_7d: i64,
+    /// Контрольных мероприятий с отмеченным итогом за последние 7 дней.
+    #[serde(default)]
+    pub knm_done_7d: i64,
+    /// Из них с нарушением.
+    #[serde(default)]
+    pub knm_violations_7d: i64,
 }
 
 /// Ответ `GET /api/load`.

@@ -180,6 +180,47 @@ fn InspectorHands(id: InspectorId, today: NaiveDate, districts: Vec<String>) -> 
                         }
                     }).collect_view()}
                 </ul>
+                {section_head("Выдано за неделю", if d.issued_week.is_empty() { String::new() } else { format::number(d.issued_week.len() as i64) })}
+                {d.issued_week.is_empty().then(|| view! { <EmptyState>"За неделю предписания не выдавались"</EmptyState> })}
+                <ul class="rows">
+                    {d.issued_week.into_iter().map(|p| {
+                        let when = [
+                            p.issued.map(|d| format!("выдано {}", format::date_short(d))),
+                            p.deadline.map(|d| format!("срок до {}", format::date_short(d))),
+                            p.check_date.map(|d| format!("проверка {}", format::date_short(d))),
+                        ].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                        let address = p.address.clone().unwrap_or_else(|| "адрес не указан".to_string());
+                        let status = p.status.clone().unwrap_or_default();
+                        let class = if status == "не исполнено" { "chip chip--critical" } else { "chip" };
+                        let inner = view! {
+                            <div class="row__title"><span>{p.violation.clone().unwrap_or_else(|| "Предписание".to_string())}</span>
+                                {p.number.clone().map(|n| view! { <span class="secondary">{format!(" № {n}")}</span> })}</div>
+                            <div class="row__meta">{format!("{address} · {when}")}</div>
+                            <div class="row__side"><span class=class>{status}</span><Icon name="chevron-right"/></div>
+                        };
+                        match (p.appeal_id, p.house_id) {
+                            (Some(id), _) => view! { <li><A href=move || routes::with_back(&routes::appeal(id), &here.get()) attr:class="row">{inner}</A></li> }.into_any(),
+                            (None, Some(house)) => view! { <li><A href=move || routes::with_back(&routes::house(house), &here.get()) attr:class="row">{inner}</A></li> }.into_any(),
+                            (None, None) => view! { <li><div class="row">{inner}</div></li> }.into_any(),
+                        }
+                    }).collect_view()}
+                </ul>
+                {section_head("Итоги КНМ за неделю", if d.knm_results_week.is_empty() { String::new() } else { format::number(d.knm_results_week.len() as i64) })}
+                {d.knm_results_week.is_empty().then(|| view! { <EmptyState>"За неделю итоги проверок не отмечались"</EmptyState> })}
+                <ul class="rows">
+                    {d.knm_results_week.into_iter().map(|k| view! {
+                        <li>
+                            <A href=move || routes::with_back(&routes::appeal(k.appeal_id), &here.get()) attr:class="row">
+                                <div class="row__title"><span>{k.problem}</span><span class="secondary">{format!(" · обращение № {}", k.appeal_id)}</span></div>
+                                <div class="row__meta">{format!("{} · проведено {}", k.address.unwrap_or_else(|| "адрес не указан".to_string()), format::date_short(k.date))}</div>
+                                <div class="row__side">
+                                    <span class=if k.violation { "chip chip--warning" } else { "chip" }>{if k.violation { "нарушение выявлено" } else { "нарушений нет" }}</span>
+                                    <Icon name="chevron-right"/>
+                                </div>
+                            </A>
+                        </li>
+                    }).collect_view()}
+                </ul>
                 {section_head("Плановые КНМ", if d.knm.is_empty() { String::new() } else { format::number(d.knm.len() as i64) })}
                 {d.knm.is_empty().then(|| view! { <EmptyState>"Плановых контрольных мероприятий нет"</EmptyState> })}
                 <ul class="rows">
@@ -354,7 +395,7 @@ pub fn LoadPanel(#[prop(into, optional)] focus: Signal<Option<LoadFocus>>) -> im
                             <h2 class="card__title">"Специалисты"</h2>
                             <span class="card__note">{move || match focus.get() {
                                 Some(f) => format!("подсвечены закреплённые за округом «{}» · цифра у имени — открытые обращения этого округа", f.district),
-                                None => "черта на полосе — среднее по отделу · строка раскрывается: обращения, предписания, КНМ".to_string(),
+                                None => "черта на полосе — среднее по отделу · строка раскрывается: обращения, предписания, КНМ, итоги недели".to_string(),
                             }}</span>
                         </div>
                         <div class="card__body">
@@ -364,6 +405,8 @@ pub fn LoadPanel(#[prop(into, optional)] focus: Signal<Option<LoadFocus>>) -> im
                                 <div class="load__h">"Закреплённые округа"</div>
                                 <div class="load__h r" title="Действующие предписания">"Предписания"</div>
                                 <div class="load__h r" title="Контрольные мероприятия на ближайшие 7 дней">"КНМ, 7 дн."</div>
+                                <div class="load__h r" title="Предписания, выданные за последние 7 дней">"Выдано, 7 дн."</div>
+                                <div class="load__h r" title="Контрольные мероприятия с отмеченным итогом за последние 7 дней; в скобках — с нарушением">"Итоги КНМ, 7 дн."</div>
                                 {list.into_iter().map(|i| {
                                     let id = i.id;
                                     let is_open = move || opened.get() == Some(id);
@@ -391,6 +434,10 @@ pub fn LoadPanel(#[prop(into, optional)] focus: Signal<Option<LoadFocus>>) -> im
                                             <div class="load__districts" title=all_districts>{districts_short(&i.districts)}</div>
                                             <div class=zero(i.prescriptions)>{zero_text(i.prescriptions)}</div>
                                             <div class=zero(i.knm_7d)>{zero_text(i.knm_7d)}</div>
+                                            <div class=zero(i.issued_7d)>{zero_text(i.issued_7d)}</div>
+                                            <div class=zero(i.knm_done_7d) title=format!("Проведено {}, из них с нарушением {}", i.knm_done_7d, i.knm_violations_7d)>
+                                                {if i.knm_done_7d > 0 { format!("{} ({})", i.knm_done_7d, i.knm_violations_7d) } else { "—".to_string() }}
+                                            </div>
                                         </div>
                                         <Show when=is_open>
                                             <div class="load__detail"><InspectorHands id=id today=today districts=i.districts.clone()/></div>
