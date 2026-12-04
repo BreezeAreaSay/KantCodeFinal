@@ -16,7 +16,7 @@ use leptos_router::NavigateOptions;
 use leptos_router::components::{Redirect, Route, Router, Routes};
 use leptos_router::hooks::{use_navigate, use_params_map, use_query_map};
 use leptos_router::path;
-use management::{AdminHome, DepartmentJournal, ManagerHome};
+use management::{DepartmentJournal, ManagerHome};
 
 /// Временная заглушка экрана: пока экран не подключён, показывает его название.
 #[component]
@@ -83,7 +83,6 @@ fn Workspace(account: Account) -> impl IntoView {
                 <Route path=path!("/") view=move || match role {
                     Role::Inspector => view! { <HomePage/> }.into_any(),
                     Role::Manager => view! { <ManagerHome/> }.into_any(),
-                    Role::Admin => view! { <AdminHome/> }.into_any(),
                 }/>
                 <Route path=path!("/login") view=|| view! { <Redirect path=routes::HOME/> }/>
                 <Route path=path!("/appeals/:id?") view=AppealsPage/>

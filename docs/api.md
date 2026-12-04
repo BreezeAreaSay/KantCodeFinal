@@ -19,7 +19,6 @@
 | `GET /api/deadlines?days=14&assignee=` | Все сроки одним списком |
 | `GET /api/visits?day=&inspector=&start_lat=&start_lon=` | Выезды на день и порядок объезда |
 | `GET /api/load` | Нагрузка по специалистам |
-| `POST /api/admin/today` | Сменить «сегодня» и пересчитать очередь |
 
 ## Очередь
 

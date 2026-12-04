@@ -24,7 +24,6 @@
 //! | `GET /api/overview` | [`OverviewQuery`] | [`Overview`] |
 //! | `GET /api/search` | [`SearchQuery`] | [`SearchResponse`] |
 //! | `POST /api/import` | [`ImportQuery`], тело — сам файл | [`ImportResponse`] |
-//! | `POST /api/admin/today` | [`TodayBody`] | [`TodayResponse`] |
 //! | ошибка 400 или 404 | — | [`ErrorBody`] |
 //!
 //! Даты — [`chrono::NaiveDate`], в JSON это `"ГГГГ-ММ-ДД"`. Поля с пометкой «вторая версия» описаны в конце
@@ -36,7 +35,6 @@
 #[macro_use]
 mod macros;
 
-pub mod admin;
 pub mod appeal;
 pub mod auth;
 pub mod common;
@@ -54,7 +52,6 @@ pub mod queue;
 pub mod search;
 pub mod visits;
 
-pub use admin::*;
 pub use appeal::*;
 pub use auth::*;
 pub use common::*;

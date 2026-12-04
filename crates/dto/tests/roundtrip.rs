@@ -651,17 +651,11 @@ fn search() {
 }
 
 #[test]
-fn import_and_today() {
+fn import_response() {
     let done: ImportResponse = assert_roundtrip(json!({
         "rows": 12, "added": 10, "opened": 9, "history": 1, "duplicates": 2, "no_text": 0, "no_house": 1, "top": [queue_item_json()]}));
     assert_eq!((done.rows, done.added, done.opened, done.history, done.duplicates, done.no_text, done.no_house), (12, 10, 9, 1, 2, 0, 1));
     assert_roundtrip::<ImportResponse>(json!({"rows": 0, "added": 0, "opened": 0, "history": 0, "duplicates": 0, "no_text": 0, "no_house": 0, "top": []}));
-
-    let body: TodayBody = assert_roundtrip(json!({"today": "2026-11-18"}));
-    assert_eq!(body.today, date(2026, 11, 18));
-    let answer: TodayResponse = assert_roundtrip(json!({"today": "2026-11-18", "recomputed": 468}));
-    assert_eq!(answer.recomputed, 468);
-    assert!(serde_json::from_value::<TodayBody>(json!({"today": "18.11.2026"})).is_err());
 }
 
 // ---------- параметры запросов ----------

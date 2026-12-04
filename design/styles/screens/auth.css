@@ -49,7 +49,6 @@
 .department__tab.is-active { color: var(--accent); background: var(--accent-soft); }
 .department__table { overflow-x: auto; }
 .department__pager { justify-content: center; }
-.department__settings { display: grid; gap: 12px; max-width: 600px; }
 .app--workspace .work--read-only { grid-template-columns: minmax(0, 1fr); }
 .work--read-only .detail { max-width: 1360px; width: 100%; margin-inline: auto; }
 

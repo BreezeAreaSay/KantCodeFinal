@@ -8,8 +8,6 @@ wire_enum! {
         Inspector = "inspector",
         /// Руководитель отдела.
         Manager = "manager",
-        /// Разработчик или администратор.
-        Admin = "admin",
     }
 }
 

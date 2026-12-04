@@ -1,4 +1,4 @@
-use dto::{DepartmentAppeals, DepartmentRow, DepartmentStats, TodayBody, TodayResponse};
+use dto::{DepartmentAppeals, DepartmentRow, DepartmentStats};
 use inspector_web_ui::prelude::*;
 use leptos_router::hooks::use_query_map;
 use std::collections::BTreeMap;
@@ -140,38 +140,6 @@ pub fn DepartmentJournal() -> impl IntoView {
                 (None, Some(error)) => view! { <ErrorBox message=error.message/> }.into_any(),
                 _ => view! { <Loading/> }.into_any(),
             }}
-        </main>
-    }
-}
-
-#[component]
-pub fn AdminHome() -> impl IntoView {
-    set_crumbs(|| vec![Crumb::here("Администрирование")]);
-    let app = use_app();
-    let save = Mutation::new();
-    let date = RwSignal::new(None);
-    let current = move || date.get().or_else(|| app.today());
-    view! {
-        <main class="page department">
-            <div class="page__head"><h1 class="page__title">"Администрирование"</h1></div>
-            <section class="card card__body department__settings">
-                <h2 class="card__title">"Рабочая дата приложения"</h2>
-                <p class="secondary">"При изменении даты сроки и приоритеты открытых обращений пересчитываются."</p>
-                <form class="hstack hstack--wrap" on:submit=move |event| {
-                    event.prevent_default();
-                    let Some(today) = current() else { return };
-                    save.run(async move { api::post::<TodayResponse, _>("/api/admin/today", &TodayBody { today }).await }, move |_| {
-                        app.meta.refetch();
-                        save.toaster.show("Рабочая дата обновлена");
-                    });
-                }>
-                    <input type="date" class="input" aria-label="Рабочая дата" required
-                        prop:value=move || current().map(|d| d.to_string()).unwrap_or_default()
-                        on:input=move |e| date.set(event_target_value(&e).parse().ok())/>
-                    <button class="btn btn--primary" type="submit" disabled=move || save.busy.get()>"Сохранить дату"</button>
-                </form>
-                {move || save.error.get().map(|message| view! { <ErrorBox message=message/> })}
-            </section>
         </main>
     }
 }
