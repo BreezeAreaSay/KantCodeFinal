@@ -244,6 +244,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .note .icon { color: var(--warning); margin-top: 1px; }
 .note--info { background: var(--surface-2); } .note--info .icon { color: var(--accent); }
 .note a { color: var(--accent); font-weight: 500; }
+/* Плашки прямо на странице (напоминание о завтрашних выездах и т. п.) не прилипают друг к другу и к блокам ниже. */
+.page > .note { margin-bottom: 12px; }
 .tl { display: grid; gap: 10px; font-size: 12.5px; }
 .tl li { display: grid; grid-template-columns: 46px 1fr; gap: 8px; }
 .tl time { color: var(--text-3); font-variant-numeric: tabular-nums; }
