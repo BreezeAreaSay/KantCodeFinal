@@ -5,7 +5,7 @@
      1181–1699 обычный ноутбук и монитор — основной вид, как в макетах
      до 1180   маленький ноутбук, планшет по горизонтали: колонки складываются
      до 1100   очередь обращений уже
-     до 900    планшет по вертикали и телефон: вкладки внизу вместо боковой панели, очередь и карточка — по очереди
+     до 900    планшет по вертикали и телефон: боковая панель выезжает по кнопке, очередь и карточка — по очереди
      до 640    телефон: плотные отступы, окна снизу листом, таблицы без лишних столбцов
      до 380    самые узкие телефоны
    Цвета и размеры шрифтов — из tokens.css и app.css; здесь только раскладка, отступы и размеры нажимаемого. */
@@ -64,24 +64,9 @@ img, svg, video, canvas { max-width: 100%; }
 
 /* ---------- планшет по вертикали и телефон ---------- */
 @media (max-width: 900px) {
-  /* боковая панель превращается в нижнюю полосу вкладок */
+  /* боковая панель — выезжающее меню, его правила в app.css (.app--workspace .rail) */
   .app { grid-template-columns: minmax(0, 1fr); }
-  .rail {
-    position: fixed; top: auto; left: 0; right: 0; bottom: 0; height: calc(58px + env(safe-area-inset-bottom)); width: 100%;
-    flex-direction: row; align-items: center; justify-content: space-between; gap: 2px; padding: 0 6px env(safe-area-inset-bottom);
-    border-right: 0; border-top: 1px solid var(--border); z-index: 30;
-    background: color-mix(in srgb, var(--bg) 94%, transparent); backdrop-filter: blur(10px);
-  }
-  .rail__logo, .rail .spacer { display: none; }
-  .rail__item { flex: 1 1 0; width: auto; max-width: 56px; height: 46px; }
-  .rail__item[aria-current="page"]::before {
-    left: 50%; right: auto; top: -6px; bottom: auto; width: 22px; height: 3px; transform: translateX(-50%); border-radius: 0 0 3px 3px;
-  }
-  .rail__count { top: 4px; right: 50%; margin-right: -20px; }
-  .rail .menu-wrap { flex: none; margin-left: 4px; }
-  .rail .menu, .rail .menu--left { left: auto; right: 0; }
-  .main { padding-bottom: calc(58px + env(safe-area-inset-bottom)); }
-  .toasts { bottom: calc(74px + env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); }
+  .toasts { max-width: calc(100vw - 24px); }
 
   /* верхняя строка: путь сжимается, поиск остаётся значком */
   .topbar { gap: 8px; padding: 0 12px; }
@@ -244,7 +229,6 @@ img, svg, video, canvas { max-width: 100%; }
 /* ---------- самые узкие телефоны ---------- */
 @media (max-width: 380px) {
   .grid--kpi, .reg-kpi5 { grid-template-columns: minmax(0, 1fr); }
-  .rail__item { height: 42px; }
   .since__item { height: auto; min-height: 30px; padding: 4px 10px; }
   .steps .step b { font-size: 11px; }
   .cell { padding: 3px 4px; }
@@ -274,9 +258,6 @@ img, svg, video, canvas { max-width: 100%; }
 /* ---------- низкие окна (телефон на боку): не тратим высоту на отступы ---------- */
 @media (max-height: 480px) and (orientation: landscape) {
   :root { --topbar: 44px; }
-  .rail { height: calc(48px + env(safe-area-inset-bottom)); }
-  .main { padding-bottom: calc(48px + env(safe-area-inset-bottom)); }
-  .rail__item { height: 38px; }
   dialog.modal { max-height: 100vh; max-height: 100dvh; }
 }
 
