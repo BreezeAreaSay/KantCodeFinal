@@ -1,12 +1,11 @@
 /* «Входящие» администратора: четыре колонки-этапа и панель выбранного обращения. */
 
-.inbox__filter { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.inbox__filter { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; font-size: 13px; }
 .inbox__filter .select { min-width: 200px; }
+.inbox > .page__head > .btn { max-width: 100%; height: auto; min-height: 34px; padding-block: 6px; white-space: normal; text-align: left; }
 
 .inbox__layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
-.inbox__layout.has-panel { grid-template-columns: minmax(0, 1fr) minmax(380px, 460px); }
-.inbox__board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; }
-.inbox__layout.has-panel .inbox__board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.inbox__board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: stretch; }
 
 .inbox__col { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; min-width: 0; }
 .inbox__col--overdue { box-shadow: inset 0 3px 0 var(--critical); }
@@ -21,7 +20,8 @@
 .inbox__empty { margin: 8px 0; color: var(--text-3); font-size: 13px; }
 
 .inbox__card {
-  display: flex; flex-direction: column; gap: 4px; text-align: left; font: inherit; color: var(--text); cursor: pointer;
+  display: flex; flex: none; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere;
+  text-align: left; font: inherit; color: var(--text); cursor: pointer;
   padding: 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2);
 }
 .inbox__card:hover { border-color: var(--border-strong); }
@@ -32,9 +32,10 @@
 .inbox__cardmeta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; color: var(--text-3); }
 .inbox__cardstatus { font-size: 12.5px; color: var(--text-2); }
 
-.inbox__panel { padding: 14px 16px 18px; position: sticky; top: calc(var(--topbar) + 12px); max-height: calc(100vh - var(--topbar) - 24px); overflow: auto; }
+.inbox__panel { padding: 14px 16px 18px; min-width: 0; overflow: auto; overflow-wrap: anywhere; }
 .inbox__panelhead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .inbox__panelhead h2 { margin: 0; font-size: 16px; }
+.inbox__panelhead .iconbtn, .inbox__n { flex: none; }
 .inbox__summary { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; font-size: 13px; }
 .inbox__text { margin: 4px 0; color: var(--text-2); }
 .inbox__step { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 14px; display: flex; flex-direction: column; gap: 10px; }
@@ -44,15 +45,33 @@
 .inbox__rcpthead { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; font-size: 13px; }
 .inbox__sub { display: flex; flex-direction: column; gap: 10px; }
 .inbox .btn[aria-pressed="true"] { background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--accent); }
-.inbox .textarea--letter { width: 100%; min-height: 160px; }
+.inbox .textarea--letter { width: 100%; min-height: 160px; resize: vertical; }
+
+@media (width > 1100px) {
+  .inbox:has(.inbox__layout.has-panel) {
+    display: flex; flex-direction: column; min-height: 480px;
+    height: calc(100dvh - var(--topbar)); padding-bottom: 24px;
+  }
+  .inbox:has(.inbox__layout.has-panel) > .page__head { flex: none; }
+  .inbox__layout.has-panel {
+    flex: 1; min-height: 0; align-items: stretch;
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 460px);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .inbox__layout.has-panel .inbox__board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+  .inbox__layout.has-panel .inbox__col { display: flex; flex-direction: column; min-height: 0; }
+  .inbox__layout.has-panel .inbox__cards { flex: 1; min-height: 0; max-height: none; }
+}
 
 @media (max-width: 1100px) {
-  .inbox__board, .inbox__layout.has-panel .inbox__board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .inbox__layout.has-panel { grid-template-columns: minmax(0, 1fr); }
-  .inbox__panel { position: static; max-height: none; }
+  .inbox__board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .inbox__layout.has-panel .inbox__board { display: none; }
 }
 @media (max-width: 700px) {
-  .inbox__board, .inbox__layout.has-panel .inbox__board { grid-template-columns: minmax(0, 1fr); }
+  .inbox__board { grid-template-columns: minmax(0, 1fr); }
   .inbox__cards { max-height: none; }
   .inbox__filter .select { min-width: 0; width: 100%; }
 }

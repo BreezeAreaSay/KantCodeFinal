@@ -2,8 +2,10 @@
 
 /* ---------- нагрузка: специалисты (перенесено из макета load.html) ---------- */
 .load { display: grid; grid-template-columns: 172px minmax(0, 1fr) 56px 64px 72px minmax(0, 1.7fr) 96px 76px 96px 112px; gap: 0 20px; align-items: center; }
-.load__h { color: var(--text-3); font-size: 12.5px; padding: 0 0 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.load__head { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: stretch; }
+.load__h { color: var(--text-3); font-size: 12.5px; white-space: nowrap; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
 .load .r { text-align: right; font-variant-numeric: tabular-nums; }
+.load .load__h--open { grid-column: span 2; text-align: left; }
 .load .meter__track { margin-top: 0; }
 .load b { font-weight: 500; }
 .you { margin-left: 8px; height: 20px; padding: 0 7px; }
