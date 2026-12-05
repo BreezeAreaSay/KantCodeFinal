@@ -78,8 +78,18 @@ pub fn InboxPage() -> impl IntoView {
     let desc = Memo::new(move |_| query.read().get_str("order") == Some("desc"));
     let selected = Memo::new(move |_| query.read().get_str("id").and_then(|v| v.parse::<i64>().ok()));
     let limit = RwSignal::new(PAGE);
+    let board_scroll = RwSignal::new(0.0);
     let go = Callback::new(move |(district, desc, id): (Option<String>, bool, Option<i64>)| {
+        let previous = selected.get_untracked();
+        let narrow = window().inner_width().ok().and_then(|width| width.as_f64()).is_some_and(|width| width <= 1100.0);
+        if narrow && previous.is_none() && id.is_some() {
+            board_scroll.set(window().scroll_y().unwrap_or_default());
+        }
         navigate(&inbox_href(district.as_deref(), desc, id), NavigateOptions { replace: true, scroll: false, ..Default::default() });
+        if narrow && previous.is_some() != id.is_some() {
+            let top = if id.is_some() { 0.0 } else { board_scroll.get_untracked() };
+            request_animation_frame(move || window().scroll_to_with_x_and_y(0.0, top));
+        }
     });
     let data = use_query(
         move || InboxQuery { district: district.get(), order: desc.get().then(|| "desc".to_string()), limit: Some(limit.get()) },
