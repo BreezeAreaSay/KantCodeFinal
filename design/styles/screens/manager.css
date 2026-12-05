@@ -11,6 +11,9 @@
   --dmap-none: #f0efec; --dmap-hatch: #b0aea6; --dmap-label: #0b0b0b; --dmap-halo: rgba(252, 252, 251, 0.85);
 }
 
+/* ряд из пяти индикаторов отдела: отступ до карты и таблицы округов */
+.manager > .grid--kpi { margin-bottom: 16px; }
+
 .manager__grid { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(280px, 1fr); gap: 16px; align-items: start; margin-bottom: 16px; }
 .manager__switch { display: inline-flex; padding: 3px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); }
 .manager__switch .btn { border: 0; }

@@ -66,21 +66,18 @@ img, svg, video, canvas { max-width: 100%; }
 @media (max-width: 900px) {
   /* боковая панель превращается в нижнюю полосу вкладок */
   .app { grid-template-columns: minmax(0, 1fr); }
-  .app--workspace .rail {
+  .rail {
     position: fixed; top: auto; left: 0; right: 0; bottom: 0; height: calc(58px + env(safe-area-inset-bottom)); width: 100%;
     flex-direction: row; align-items: center; justify-content: space-between; gap: 2px; padding: 0 6px env(safe-area-inset-bottom);
     border-right: 0; border-top: 1px solid var(--border); z-index: 30;
     background: color-mix(in srgb, var(--bg) 94%, transparent); backdrop-filter: blur(10px);
   }
-  .rail__brand, .rail__label, .rail .spacer, .rail__item > span:not(.rail__count), .rail__me > :not(.rail__avatar) { display: none; }
-  .rail__nav { display: flex; flex: 1; min-width: 0; gap: 2px; overflow-x: auto; }
-  .rail__group { display: contents; }
-  .app--workspace .rail__item { flex: 1 0 36px; justify-content: center; max-width: 56px; height: 46px; padding: 4px; }
-  .app--workspace .rail__item[aria-current="page"]::before {
+  .rail__logo, .rail .spacer { display: none; }
+  .rail__item { flex: 1 1 0; width: auto; max-width: 56px; height: 46px; }
+  .rail__item[aria-current="page"]::before {
     left: 50%; right: auto; top: -6px; bottom: auto; width: 22px; height: 3px; transform: translateX(-50%); border-radius: 0 0 3px 3px;
   }
-  .app--workspace .rail__count { position: absolute; top: 4px; right: 50%; margin-right: -20px; }
-  .rail__profile { border: 0; padding: 0; }
+  .rail__count { top: 4px; right: 50%; margin-right: -20px; }
   .rail .menu-wrap { flex: none; margin-left: 4px; }
   .rail .menu, .rail .menu--left { left: auto; right: 0; }
   .main { padding-bottom: calc(58px + env(safe-area-inset-bottom)); }
@@ -121,9 +118,9 @@ img, svg, video, canvas { max-width: 100%; }
 
   /* таблица нагрузки: полоса и второстепенные числа скрыты, остаются имя, «в работе», «срочные» */
   .load { grid-template-columns: minmax(0, 1fr) 72px 72px; gap: 0 12px; }
-  .load__head > .load__h:nth-child(n + 4),
+  .load__h:nth-child(2), .load__h:nth-child(5), .load__h:nth-child(6), .load__h:nth-child(7), .load__h:nth-child(8), .load__h:nth-child(9), .load__h:nth-child(10),
   .load__row > :nth-child(2), .load__row > :nth-child(5), .load__row > :nth-child(6), .load__row > :nth-child(7), .load__row > :nth-child(8), .load__row > :nth-child(9), .load__row > :nth-child(10) { display: none; }
-  .load .load__h--open { grid-column: auto; text-align: right; white-space: normal; }
+  .load__h:nth-child(3)::before { content: "В работе"; }
 
   .tabs { overflow-x: auto; scrollbar-width: none; }
   .tabs::-webkit-scrollbar { display: none; }
@@ -247,7 +244,7 @@ img, svg, video, canvas { max-width: 100%; }
 /* ---------- самые узкие телефоны ---------- */
 @media (max-width: 380px) {
   .grid--kpi, .reg-kpi5 { grid-template-columns: minmax(0, 1fr); }
-  .app--workspace .rail__item { height: 42px; }
+  .rail__item { height: 42px; }
   .since__item { height: auto; min-height: 30px; padding: 4px 10px; }
   .steps .step b { font-size: 11px; }
   .cell { padding: 3px 4px; }
@@ -277,9 +274,9 @@ img, svg, video, canvas { max-width: 100%; }
 /* ---------- низкие окна (телефон на боку): не тратим высоту на отступы ---------- */
 @media (max-height: 480px) and (orientation: landscape) {
   :root { --topbar: 44px; }
-  .app--workspace .rail { height: calc(48px + env(safe-area-inset-bottom)); }
+  .rail { height: calc(48px + env(safe-area-inset-bottom)); }
   .main { padding-bottom: calc(48px + env(safe-area-inset-bottom)); }
-  .app--workspace .rail__item { height: 38px; }
+  .rail__item { height: 38px; }
   dialog.modal { max-height: 100vh; max-height: 100dvh; }
 }
 

@@ -88,7 +88,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .grid { display: grid; gap: 16px; }
 .grid--kpi { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .grid--2-1 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
-.stack { display: grid; gap: 16px; align-content: start; }
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
 
 /* ---------- число с подписью ---------- */
 .stat { padding: 16px 20px 18px; }
@@ -244,6 +244,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .note .icon { color: var(--warning); margin-top: 1px; }
 .note--info { background: var(--surface-2); } .note--info .icon { color: var(--accent); }
 .note a { color: var(--accent); font-weight: 500; }
+/* Плашки прямо на странице (напоминание о завтрашних выездах и т. п.) не прилипают друг к другу и к блокам ниже. */
+.page > .note { margin-bottom: 12px; }
 .tl { display: grid; gap: 10px; font-size: 12.5px; }
 .tl li { display: grid; grid-template-columns: 46px 1fr; gap: 8px; }
 .tl time { color: var(--text-3); font-variant-numeric: tabular-nums; }
@@ -257,8 +259,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 @media (max-width: 1180px) {
   .grid--kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .grid--2-1 { grid-template-columns: 1fr; }
-  .detail__in { grid-template-columns: 1fr; }
+  .grid--2-1 { grid-template-columns: minmax(0, 1fr); }
+  .detail__in { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ---------- раскладка-помощники ---------- */
@@ -488,9 +490,29 @@ dialog.palette::backdrop { background: rgba(0, 0, 0, 0.5); }
   .app--workspace .rail { transition: none; }
 }
 
-/* Раскладка узкого экрана (нижняя полоса вкладок, очередь и карточка по очереди) — в responsive.css.
-   Здесь только кнопка «назад» в верхней строке: она есть на экранах, открытых по ссылке с возвратом. */
+/* Узкий экран: боковая панель прячется и выезжает слева по кнопке в верхней строке (.rail--open, фон — .rail-backdrop).
+   Очередь и карточка по очереди — в responsive.css. Здесь же кнопка «назад» в верхней строке:
+   она есть на экранах, открытых по ссылке с возвратом. */
 @media (max-width: 900px) {
+  .app--workspace { display: block; --topbar: 56px; }
+  .app--workspace .rail {
+    display: none;
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(280px, calc(100vw - 56px));
+    z-index: 40;
+    box-shadow: var(--shadow-pop);
+  }
+  .app--workspace .rail--open { display: flex; }
+  .rail-backdrop { display: block; position: fixed; inset: 0; z-index: 39; background: rgba(0, 0, 0, .45); }
+  .app--workspace .rail__item { min-height: 44px; }
+  .rail-toggle, .rail-close { display: inline-grid; flex: none; }
+  .rail-close { width: 44px; height: 44px; margin-left: auto; }
+  .app--workspace .topbar { gap: 6px; padding-inline: 10px; }
+  .app--workspace .topbar .iconbtn, .app--workspace .searchbtn { min-width: 44px; height: 44px; }
+  .app--workspace .searchbtn { justify-content: center; }
+  .app--workspace .searchbtn span, .app--workspace .topbar .today { display: none; }
+  .app--workspace .page { padding-inline: 16px; }
   .topbar__back { min-height: 44px; padding: 6px; }
   .topbar__back--compact { display: inline-flex; }
   .topbar__back ~ .crumbs { display: none; }

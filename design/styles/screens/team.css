@@ -111,7 +111,7 @@ button.drow { width: 100%; border: 0; background: none; font: inherit; text-alig
 .group__items .drow { padding-left: 40px; grid-template-columns: 148px minmax(0, 1fr) auto auto 16px; }
 .group__items .drow + .drow { border-top: 1px solid var(--border); }
 .due-more { margin-top: 16px; color: var(--text-3); font-size: 12.5px; text-align: center; }
-@media (max-width: 900px) { .dl { grid-template-columns: 1fr; } .dl__side { position: static; } }
+@media (max-width: 900px) { .dl { grid-template-columns: minmax(0, 1fr); } .dl__side { position: static; } }
 
 /* Календарь: цвета видов взяты из токенов графиков и состояний. */
 .calendar-nav { display:flex; align-items:center; gap:6px; margin-bottom:12px; }
