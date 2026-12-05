@@ -2,7 +2,7 @@
 # Установка и обновление на сервере Ubuntu или Debian одной командой. Запускать из папки проекта:
 #
 #   sudo deploy/install.sh                                   # сайт на http://адрес-сервера:8000
-#   sudo deploy/install.sh --domain hackathon.iampiligrim.space   # сайт на домене за nginx, с HTTPS
+#   sudo deploy/install.sh --domain inspector.example.ru   # сайт на домене за nginx, с HTTPS
 #   sudo deploy/install.sh --reload                          # то же и база заново из выгрузки
 #
 # Перед первым запуском положите выгрузку организаторов в data/raw/ (appeals.parquet и «Жилищный надзор 2026.xlsx»)
