@@ -48,7 +48,7 @@
 
 /* На узком экране список и карта идут друг под другом. */
 @media (max-width: 920px) {
-  .visits { grid-template-columns: 1fr; }
+  .visits { grid-template-columns: minmax(0, 1fr); }
   .visits__side { position: static; }
   .visits .map { height: 360px; }
 }

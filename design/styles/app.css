@@ -88,7 +88,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .grid { display: grid; gap: 16px; }
 .grid--kpi { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .grid--2-1 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
-.stack { display: grid; gap: 16px; align-content: start; }
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
 
 /* ---------- число с подписью ---------- */
 .stat { padding: 16px 20px 18px; }
@@ -257,8 +257,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 @media (max-width: 1180px) {
   .grid--kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .grid--2-1 { grid-template-columns: 1fr; }
-  .detail__in { grid-template-columns: 1fr; }
+  .grid--2-1 { grid-template-columns: minmax(0, 1fr); }
+  .detail__in { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ---------- раскладка-помощники ---------- */
