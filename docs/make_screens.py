@@ -23,7 +23,7 @@ SHOTS = [
     ("home", "demo.inspector1", "/", 6, None),
     ("appeal", "demo.inspector1", "/appeals/45046", 4, None),
     ("chain", "demo.inspector1", "/appeals/44862", 4, "chain"),
-    ("deadlines", "demo.inspector1", "/deadlines?day=2026-11-18", 4, None),
+    # docs/img/deadlines.jpg — календарь администратора, снят вручную; скрипт его не трогает
     ("visits", "demo.inspector1", "/visits?day=2026-11-18", 6, None),
     ("house", "demo.inspector1", "/houses/3537", 4, None),
     ("company", "demo.inspector1", "/companies/3906204305", 4, None),
