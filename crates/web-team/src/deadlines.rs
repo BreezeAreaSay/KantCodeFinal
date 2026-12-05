@@ -476,7 +476,8 @@ pub fn DeadlinesPage() -> impl IntoView {
                     let hidden = hidden.get().unwrap_or_default();
                     let filter = Filter::from_key(&kind.get().unwrap_or_default());
                     let items: Vec<DeadlineItem> = data.items.into_iter().filter(|i| filter.takes(i.kind) && visible(&hidden, i.kind)).collect();
-                    let back = here.get();
+                    // без подписки: адрес меняется раньше, чем `day` и прочие параметры, и перерисовка по нему читала бы их старые значения
+                    let back = here.get_untracked();
                     let stale = move || deadlines.loading.get();
                     match mode.get() {
                         Mode::List => {
