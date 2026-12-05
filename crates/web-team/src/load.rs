@@ -400,13 +400,16 @@ pub fn LoadPanel(#[prop(into, optional)] focus: Signal<Option<LoadFocus>>) -> im
                         </div>
                         <div class="card__body">
                             <div class="load">
-                                <div class="load__h">"Специалист"</div><div class="load__h">"В работе"</div><div class="load__h r"></div>
-                                <div class="load__h r">"Срочные"</div><div class="load__h r">"До 5 дней"</div>
-                                <div class="load__h">"Закреплённые округа"</div>
-                                <div class="load__h r" title="Действующие предписания">"Предписания"</div>
-                                <div class="load__h r" title="Контрольные мероприятия на ближайшие 7 дней">"КНМ, 7 дн."</div>
-                                <div class="load__h r" title="Предписания, выданные за последние 7 дней">"Выдано, 7 дн."</div>
-                                <div class="load__h r" title="Контрольные мероприятия с отмеченным итогом за последние 7 дней; в скобках — с нарушением">"Итоги КНМ, 7 дн."</div>
+                                <div class="load__head">
+                                    <div class="load__h">"Специалист"</div>
+                                    <div class="load__h load__h--open r" title="Общее количество обращений в работе у специалиста">"Всего в работе"</div>
+                                    <div class="load__h r">"Срочные"</div><div class="load__h r">"До 5 дней"</div>
+                                    <div class="load__h">"Закреплённые округа"</div>
+                                    <div class="load__h r" title="Действующие предписания">"Предписания"</div>
+                                    <div class="load__h r" title="Контрольные мероприятия на ближайшие 7 дней">"КНМ, 7 дн."</div>
+                                    <div class="load__h r" title="Предписания, выданные за последние 7 дней">"Выдано, 7 дн."</div>
+                                    <div class="load__h r" title="Контрольные мероприятия с отмеченным итогом за последние 7 дней; в скобках — с нарушением">"Итоги КНМ, 7 дн."</div>
+                                </div>
                                 {list.into_iter().map(|i| {
                                     let id = i.id;
                                     let is_open = move || opened.get() == Some(id);
