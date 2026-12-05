@@ -198,7 +198,8 @@ pub async fn run(app: &App, dry_run: bool, once: bool) -> Result<(), String> {
             Ok(res) => {
                 db::exec(
                     &tx,
-                    "update jobs set status = 'готово', finished_at = now(), result = $1::jsonb where id = $2",
+                    // clock_timestamp(), а не now(): внутри транзакции now() — её начало, до вызова модели
+                    "update jobs set status = 'готово', finished_at = clock_timestamp(), result = $1::jsonb where id = $2",
                     &[&res, &job_id],
                 )
                 .await
