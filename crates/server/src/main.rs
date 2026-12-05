@@ -64,6 +64,7 @@ const USAGE: &str = "Помощник жилищного инспектора
     inspector stages [--dry-run] [--force]  расставить открытые обращения по этапам: у администратора или у инспектора
                                             (без --force — только если у инспекторов ещё ничего нет)
     inspector demo                          добавить для показа неделю действий инспекторов (один раз) и расставить этапы
+    inspector inbox-demo                    только движение во «Входящих»: ждут ответа, просрочены, ответ получен (один раз)
 
 Настройки — переменные окружения или файл .env в корне проекта: DATABASE_URL, HOST, PORT, WEB_DIST,
 OLLAMA_URL, LLM_MODEL, YANDEX_MAPS_JS_KEY, START_LAT, START_LON.";
@@ -355,6 +356,24 @@ async fn run(args: &[String]) -> Result<(), String> {
                 ),
                 None => println!("этапы уже расставлены (у инспекторов есть обращения); заново — `inspector stages --force`"),
             }
+            Ok(())
+        }
+        Some("inbox-demo") if args.len() == 1 => {
+            let app = app(1)?;
+            let mut client = app.pool.get().await.map_err(|e| format!("нет соединения с базой: {e}"))?;
+            let tx = client.transaction().await.map_err(|e| e.to_string())?;
+            let already: i64 = db::one(&tx, "select count(*) as n from events where payload->>'demo' = 'true' and payload->>'by' = 'demo.manager'", &[])
+                .await
+                .map_err(|e| e.detail)?
+                .try_get("n")
+                .map_err(|e| e.to_string())?;
+            if already > 0 {
+                println!("движение во «Входящих» уже добавлено ({already} записей журнала)");
+                return Ok(());
+            }
+            let written = demo::seed_inbox(&tx, &app).await?;
+            tx.commit().await.map_err(|e| e.to_string())?;
+            println!("записей журнала у администратора: {written}");
             Ok(())
         }
         Some("demo") if args.len() == 1 => {
