@@ -129,6 +129,6 @@ button.drow { width: 100%; border: 0; background: none; font: inherit; text-alig
 .calendar-mark--other { background:var(--series-muted); }
 .calendar-swatch { display:inline-block; flex:none; width:10px; height:10px; border-radius:50%; }
 .calendar-legend { margin-top:10px; }
-.calendar-filters { flex-direction:row; flex-wrap:wrap; margin-bottom:12px; }
+.kinds.calendar-filters { display:flex; flex-direction:row; flex-wrap:wrap; gap:4px; margin:0 0 12px; padding:0; }
 .calendar-legend button[aria-pressed="false"] { opacity:.5; text-decoration:line-through; }
 .calendar-late { margin:8px 0 0; color:var(--critical); font-size:12px; }
