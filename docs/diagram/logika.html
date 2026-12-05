@@ -1,0 +1,122 @@
+<!doctype html>
+<!-- Схема всей логики сервиса. Картинка docs/img/logika.png снимается с этой страницы:
+     python3 docs/diagram/render.py   (нужен Playwright с Chromium) -->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: Inter; src: url(../../design/fonts/inter-cyrillic.woff2) format("woff2"); unicode-range: U+0400-04FF; }
+  @font-face { font-family: Inter; src: url(../../design/fonts/inter-latin.woff2) format("woff2"); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #fff; font-family: Inter, Arial, sans-serif; color: #1b1d21; }
+  .page { width: 1600px; padding: 36px 40px 32px; }
+  h1 { font-size: 30px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  .lead { font-size: 16px; color: #5b6170; margin: 0 0 26px; }
+  .lane { display: grid; grid-template-columns: 200px 1fr; gap: 18px; margin-bottom: 18px; }
+  .lane-name { border-radius: 12px; padding: 16px 16px; font-weight: 700; font-size: 16px; line-height: 1.3; color: #fff; display: flex; flex-direction: column; justify-content: center; }
+  .lane-name small { display: block; font-weight: 400; font-size: 13px; opacity: .85; margin-top: 6px; }
+  .l1 .lane-name { background: #475066; }
+  .l2 .lane-name { background: #2563eb; }
+  .l3 .lane-name { background: #7c3aed; }
+  .l4 .lane-name { background: #b45309; }
+  .row { display: flex; align-items: center; gap: 0; }
+  .box { background: #f4f6f9; border: 1.5px solid #d5d9e1; border-radius: 10px; padding: 12px 14px; font-size: 14.5px; line-height: 1.35; flex: 1 1 0; min-width: 0; align-self: stretch; display: flex; flex-direction: column; justify-content: center; }
+  .box b { display: block; font-size: 15.5px; margin-bottom: 3px; }
+  .box span { color: #5b6170; font-size: 13.5px; }
+  .l2 .box { background: #eef4ff; border-color: #bcd0fb; }
+  .l3 .box { background: #f4efff; border-color: #d3c2fb; }
+  .arrow { flex: 0 0 34px; text-align: center; font-size: 22px; color: #8a90a0; }
+  .q { background: #fff !important; border-style: dashed !important; }
+  .fork { flex: 1.25 1 0; display: flex; flex-direction: column; gap: 8px; align-self: stretch; }
+  .fork .box { flex: 1 1 auto; }
+  .ok { background: #ecfdf3 !important; border-color: #9fdcb6 !important; }
+  .no { background: #fff7ed !important; border-color: #f6c08f !important; }
+  .bad { background: #fef2f2 !important; border-color: #f3b0b0 !important; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 700; border-radius: 6px; padding: 1px 7px; margin-right: 6px; vertical-align: 1px; }
+  .tag.y { background: #c9f0d8; color: #146c3b; }
+  .tag.n { background: #fde1c4; color: #8a4510; }
+  .tag.r { background: #fbd0d0; color: #9b1c1c; }
+  .down { margin: -6px 0 6px 218px; font-size: 13.5px; color: #8a4510; }
+  .down::before { content: "↓ "; font-size: 16px; }
+  .strip { display: grid; grid-template-columns: repeat(4, 1fr) 1.3fr; gap: 10px; }
+  .strip .box { background: #fff8eb; border-color: #f1d29a; }
+  .strip .box.sum { background: #1b1d21; color: #fff; border-color: #1b1d21; }
+  .strip .box.sum span { color: #c9ccd4; }
+  .prio { margin: 0 0 18px 218px; font-size: 13.5px; color: #5b6170; background: #f9fafb; border: 1px solid #e2e4e8; border-radius: 10px; padding: 10px 14px; }
+  .prio b { color: #1b1d21; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Как работает «Помощник жилищного инспектора»</h1>
+  <p class="lead">Путь обращения от поступления до устранения нарушения. Первую полосу система проходит сама, решения принимают администратор и инспектор.</p>
+
+  <div class="lane l1">
+    <div class="lane-name">1. Поступление<small>система сама, без участия человека</small></div>
+    <div class="row">
+      <div class="box"><b>Обращение</b><span>выгрузка ПОС, файл CSV или XLSX, ввод вручную с бумаги или из почты</span></div>
+      <div class="arrow">→</div>
+      <div class="box"><b>Тип проблемы</b><span>15 типов по правилам; локальная модель уточняет, если подключена</span></div>
+      <div class="arrow">→</div>
+      <div class="box"><b>Очистка данных</b><span>из писем убираются ФИО, телефоны, почта, документы</span></div>
+      <div class="arrow">→</div>
+      <div class="box"><b>Дом и УК</b><span>один дом для разных написаний адреса; УК по реестру лицензий ГИС ЖКХ</span></div>
+      <div class="arrow">→</div>
+      <div class="box"><b>Приоритет</b><span>сумма баллов, каждый балл объяснён</span></div>
+      <div class="arrow">→</div>
+      <div class="box"><b>Раздача</b><span>инспектор округа дома, наименее загруженный; дом целиком у одного</span></div>
+    </div>
+  </div>
+  <div class="prio"><b>Баллы приоритета:</b> тяжесть — авария 60, нет услуги 40, содержание дома 15, справка 5 · норматив устранения прошёл — до +20 · срок ответа заявителю — до +25 · сезон (отопление зимой, наледь) +10 · жалуются ещё жильцы — до +12 · по дому действует предписание +10 или +4 · повторное обращение +4 · низкий рейтинг УК +3</div>
+
+  <div class="lane l2">
+    <div class="lane-name">2. Администратор<small>экран «Входящие»</small></div>
+    <div class="row">
+      <div class="box"><b>Новое обращение</b><span>колонки: новые, ждём ответа, ответ получен, просрочен ответ</span></div>
+      <div class="arrow">→</div>
+      <div class="box"><b>Запрос в УК и администрацию</b><span>одно письмо без персональных данных; ответ — 3 рабочих дня</span></div>
+      <div class="arrow">→</div>
+      <div class="box q"><b>Ответ пришёл?</b><span>есть ли фото или акт</span></div>
+      <div class="arrow">→</div>
+      <div class="fork">
+        <div class="box ok"><b><span class="tag y">устранено</span>Ответ гражданину по шаблону → закрыто</b><span>без фото или акта закрыть нельзя</span></div>
+        <div class="box no"><b><span class="tag n">не устранено или срок вышел</span>Передать инспектору</b><span>из закреплённых за округом, по умолчанию наименее загруженный</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="down">переданное обращение попадает в план инспектора</div>
+
+  <div class="lane l3">
+    <div class="lane-name">3. Инспектор<small>экраны «Мой день», «Обращения», «Выезды»</small></div>
+    <div class="row">
+      <div class="box"><b>План на день</b><span>сначала то, что нельзя отложить; рядом причина и кнопка следующего шага</span></div>
+      <div class="arrow">→</div>
+      <div class="box"><b>Проверка (КНМ)</b><span>дата не раньше завтра, не больше 3 выездов в день; маршрут объезда</span></div>
+      <div class="arrow">→</div>
+      <div class="box q"><b>Итог проверки</b><span>есть ли нарушение</span></div>
+      <div class="arrow">→</div>
+      <div class="fork">
+        <div class="box ok"><b><span class="tag y">нарушения нет</span>Ответ заявителю → закрыто</b></div>
+        <div class="box no"><b><span class="tag n">нарушение</span>Предписание со сроком</b><span>срок задаёт инспектор; проверка исполнения сама встаёт в календарь</span></div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="fork">
+        <div class="box ok"><b><span class="tag y">исполнено</span>Ответ заявителю → закрыто</b></div>
+        <div class="box bad"><b><span class="tag r">не исполнено</span>Новое предписание ↺</b><span>цикл до устранения нарушения</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="lane l4">
+    <div class="lane-name">Сроки и контроль<small>считаются сами</small></div>
+    <div class="strip">
+      <div class="box"><b>Ответ заявителю</b><span>30 календарных дней с даты обращения</span></div>
+      <div class="box"><b>Ответ УК</b><span>3 рабочих дня, по производственному календарю</span></div>
+      <div class="box"><b>Организовать проверку</b><span>5, 10, 20 или 25 дней — по тяжести</span></div>
+      <div class="box"><b>Предписание</b><span>срок исполнения, потом проверка</span></div>
+      <div class="box sum"><b>Календарь, «Мой день», «Итог недели»</b><span>все сроки в одном месте; сколько нарушений устранено без выезда</span></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -18,7 +18,13 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 MARK = "<!-- выше — описание продукта"
 
 CSS = """
+@font-face { font-family: Inter; src: url(FONTS/inter-cyrillic.woff2) format("woff2"); unicode-range: U+0400-04FF; }
+@font-face { font-family: Inter; src: url(FONTS/inter-latin.woff2) format("woff2"); }
 @page { size: A4; margin: 16mm 15mm 18mm; }
+@page wide { size: A4 landscape; margin: 12mm 12mm; }
+.wide { page: wide; }
+.wide img { border: none; margin: 0; }
+h2.wide { border-top: none; margin-top: 0; padding-top: 0; }
 body { font-family: Inter, "Segoe UI", Arial, sans-serif; font-size: 10.5pt; line-height: 1.5; color: #1b1d21; }
 h1 { font-size: 24pt; margin: 0 0 6pt; letter-spacing: -0.01em; }
 h2 { font-size: 15pt; margin: 20pt 0 6pt; padding-top: 6pt; border-top: 1px solid #e2e4e8; break-after: avoid; }
@@ -39,9 +45,15 @@ def main() -> None:
     text = (ROOT / "README.md").read_text(encoding="utf-8")
     text = text.split(MARK)[0]
     # ссылка на сам PDF внутри PDF не нужна
-    text = "\n".join(line for line in text.splitlines() if "docs/Помощник-инспектора.pdf" not in line)
+    # ссылки на файлы репозитория и содержание с якорями в PDF не нужны
+    skip = ("docs/Помощник-инспектора.pdf", "docs/diagram/", "**Содержание:**")
+    text = "\n".join(line for line in text.splitlines() if not any(s in line for s in skip))
     body = markdown.markdown(text, extensions=["tables"])
-    html = f'<!doctype html><html lang="ru"><head><meta charset="utf-8"><style>{CSS}</style></head><body>{body}</body></html>'
+    # схема широкая: печатаем её на отдельной альбомной странице
+    body = body.replace('<h2>Как это работает</h2>\n<p><img alt="Схема работы сервиса"',
+                        '<h2 class="wide">Как это работает</h2>\n<p class="wide"><img alt="Схема работы сервиса"')
+    css = CSS.replace("FONTS", (ROOT / "design" / "fonts").as_uri())
+    html = f'<!doctype html><html lang="ru"><head><meta charset="utf-8"><style>{css}</style></head><body>{body}</body></html>'
     chrome = sys.argv[1] if len(sys.argv) > 1 else next(
         (c for c in ("google-chrome", "chromium", "chromium-browser", "chrome") if shutil.which(c)), None
     )
